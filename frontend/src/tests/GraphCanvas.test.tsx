@@ -136,6 +136,7 @@ function deferred<T>() {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  window.history.replaceState({}, "", "/");
 });
 
 describe("GraphCanvas file selection", () => {
@@ -209,6 +210,28 @@ describe("GraphCanvas file selection", () => {
     expect(
       screen.queryByTitle("Open src/old-only.ts"),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps the project summary sidebar scrollable", () => {
+    render(
+      <GraphCanvas
+        nodes={testNodes}
+        edges={[] as Edge[]}
+        analysisId="analysis-scroll"
+        cycles={[]}
+        stats={null}
+        repositoryUrl="https://github.com/example/scroll"
+        setRepositoryUrl={vi.fn()}
+        onAnalyze={vi.fn().mockResolvedValue(undefined)}
+        analyzing={false}
+      />,
+    );
+
+    const sidebar = screen.getByTestId("graph-sidebar");
+    expect(sidebar).toHaveTextContent("Project summary");
+    expect(sidebar.className).toContain("overflow-y-auto");
+    expect(sidebar.className).toContain("max-h-");
+    expect(sidebar.className).toContain("nowheel");
   });
 
   it("shows isolated files when every file is isolated", () => {
@@ -311,6 +334,91 @@ describe("GraphCanvas file selection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Showing cycle" }));
     expect(screen.getByRole("button", { name: "src/other.ts" })).toBeInTheDocument();
+  });
+
+  it("filters files by folder, file type, and loops, then clears the filters", () => {
+    const filterNodes: Node[] = [
+      { id: "src/ui/App.tsx", position: { x: 0, y: 0 }, data: { label: "App.tsx" } },
+      { id: "src/ui/Button.tsx", position: { x: 100, y: 0 }, data: { label: "Button.tsx" } },
+      { id: "lib/helper.ts", position: { x: 200, y: 0 }, data: { label: "helper.ts" } },
+    ];
+    const filterEdges: Edge[] = [
+      { id: "e1", source: "src/ui/Button.tsx", target: "src/ui/App.tsx" },
+      { id: "e2", source: "lib/helper.ts", target: "src/ui/App.tsx" },
+    ];
+
+    render(
+      <GraphCanvas
+        nodes={filterNodes}
+        edges={filterEdges}
+        analysisId="analysis-filters"
+        cycles={[["src/ui/App.tsx", "lib/helper.ts"]]}
+        stats={null}
+        repositoryUrl="https://github.com/example/filters"
+        setRepositoryUrl={vi.fn()}
+        onAnalyze={vi.fn().mockResolvedValue(undefined)}
+        analyzing={false}
+      />,
+    );
+
+    expect(screen.getByText("Find files")).toBeInTheDocument();
+    expect(screen.getByText("Showing 3 of 3 files.")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Filter by folder"), {
+      target: { value: "src/ui" },
+    });
+    expect(screen.getByRole("button", { name: "src/ui/App.tsx" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "src/ui/Button.tsx" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "lib/helper.ts" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show only loop files" }));
+    expect(screen.getByRole("button", { name: "src/ui/App.tsx" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "src/ui/Button.tsx" })).not.toBeInTheDocument();
+    expect(screen.getByText("Showing 1 of 3 files.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByRole("button", { name: "src/ui/Button.tsx" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "lib/helper.ts" })).toBeInTheDocument();
+  });
+
+  it("lists key files and selects one when clicked", async () => {
+    analyzeFileMock.mockResolvedValue(makeAnalysis("src/ui/App.tsx"));
+
+    const insightNodes: Node[] = [
+      { id: "src/ui/App.tsx", position: { x: 0, y: 0 }, data: { label: "App.tsx" } },
+      { id: "src/ui/Button.tsx", position: { x: 100, y: 0 }, data: { label: "Button.tsx" } },
+    ];
+    const insightEdges: Edge[] = [
+      { id: "e1", source: "src/ui/Button.tsx", target: "src/ui/App.tsx" },
+    ];
+
+    render(
+      <GraphCanvas
+        nodes={insightNodes}
+        edges={insightEdges}
+        analysisId="analysis-insights"
+        cycles={[]}
+        stats={null}
+        repositoryUrl="https://github.com/example/insights"
+        setRepositoryUrl={vi.fn()}
+        onAnalyze={vi.fn().mockResolvedValue(undefined)}
+        analyzing={false}
+      />,
+    );
+
+    expect(screen.getByText("Key files")).toBeInTheDocument();
+    expect(screen.getByText("Most used by other files")).toBeInTheDocument();
+    expect(screen.getByText("Big connectors (many links)")).toBeInTheDocument();
+
+    const appEntry = screen.getAllByText("App.tsx")[0];
+    expect(appEntry).toBeDefined();
+    fireEvent.click(appEntry as HTMLElement);
+
+    await waitFor(() => {
+      expect(analyzeFileMock).toHaveBeenCalled();
+      expect(analyzeFileMock.mock.calls[0]?.[0]).toBe("analysis-insights");
+      expect(analyzeFileMock.mock.calls[0]?.[1]).toBe("src/ui/App.tsx");
+    });
   });
 });
 

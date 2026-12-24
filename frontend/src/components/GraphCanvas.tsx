@@ -20,6 +20,7 @@ import "@xyflow/react/dist/style.css";
 import FileNode from "./FileNode";
 import FileInspector from "./FileInspector";
 import GraphGroupNode from "./GraphGroupNode";
+import RoutedEdge, { type RoutePoint } from "./RoutedEdge";
 import { analyzeFile, type FileAnalysisResponse } from "../lib/api";
 
 interface GraphStats {
@@ -77,6 +78,10 @@ const nodeTypes = {
   group: GraphGroupNode,
 };
 
+const edgeTypes = {
+  routed: RoutedEdge,
+};
+
 const DIRECTORY_OVERVIEW_THRESHOLD = 60;
 
 function readUrlState() {
@@ -113,9 +118,45 @@ function getDirectoryGroup(filePath: string) {
   return parts.slice(0, Math.min(parts.length - 1, 2)).join("/");
 }
 
-function layoutFocusedNodes(nodes: Node[], edges: Edge[]) {
+function buildSelfLoopRoute(centerX: number, centerY: number): RoutePoint[] {
+  const top = centerY - 35;
+  const bottom = centerY + 35;
+  const right = centerX + 140;
+  const loopOffset = 28;
+
+  return [
+    { x: centerX, y: bottom },
+    { x: centerX, y: bottom + loopOffset },
+    { x: right + loopOffset, y: bottom + loopOffset },
+    { x: right + loopOffset, y: top - loopOffset },
+    { x: centerX, y: top - loopOffset },
+    { x: centerX, y: top },
+  ];
+}
+
+function layoutFocusedGraph(nodes: Node[], edges: Edge[]) {
+  const emptyRoutes = new Map<string, RoutePoint[]>();
+
   if (nodes.length <= 1) {
-    return nodes;
+    const nodeById = new Map(nodes.map((node) => [node.id, node]));
+
+    for (const edge of edges) {
+      if (edge.source !== edge.target) continue;
+
+      const node = nodeById.get(edge.source);
+
+      if (node) {
+        emptyRoutes.set(
+          edge.id,
+          buildSelfLoopRoute(
+            node.position.x + 140,
+            node.position.y + 35,
+          ),
+        );
+      }
+    }
+
+    return { nodes, edgeRoutes: emptyRoutes };
   }
 
   const nodeIds = new Set(nodes.map((node) => node.id));
@@ -145,10 +186,40 @@ function layoutFocusedNodes(nodes: Node[], edges: Edge[]) {
   try {
     layout(graph);
   } catch {
-    return nodes;
+    return { nodes, edgeRoutes: emptyRoutes };
   }
 
-  return nodes.map((node) => {
+  const edgeRoutes = new Map<string, RoutePoint[]>();
+
+  for (const edge of edges) {
+    if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) continue;
+
+    if (edge.source === edge.target) {
+      const position = graph.node(edge.source);
+
+      if (position) {
+        edgeRoutes.set(
+          edge.id,
+          buildSelfLoopRoute(position.x, position.y),
+        );
+      }
+
+      continue;
+    }
+
+    const label = graph.edge(edge.source, edge.target) as
+      | { points?: RoutePoint[] }
+      | undefined;
+
+    if (label?.points && label.points.length >= 2) {
+      edgeRoutes.set(
+        edge.id,
+        label.points.map((point) => ({ x: point.x, y: point.y })),
+      );
+    }
+  }
+
+  const positionedNodes = nodes.map((node) => {
     const position = graph.node(node.id);
 
     if (!position) {
@@ -163,6 +234,8 @@ function layoutFocusedNodes(nodes: Node[], edges: Edge[]) {
       },
     };
   });
+
+  return { nodes: positionedNodes, edgeRoutes };
 }
 
 function getFileName(filePath: string) {
@@ -335,10 +408,12 @@ export default function GraphCanvas({
     return result;
   }, [directoryGroupByFile, edges]);
 
-  const positionedDirectoryNodes = useMemo(
-    () => layoutFocusedNodes(directoryNodes, directoryEdges),
+  const directoryLayout = useMemo(
+    () => layoutFocusedGraph(directoryNodes, directoryEdges),
     [directoryEdges, directoryNodes],
   );
+
+  const positionedDirectoryNodes = directoryLayout.nodes;
 
   // Visible graph
 
@@ -504,18 +579,66 @@ export default function GraphCanvas({
     [visibleEdges, renderedNodeIds],
   );
 
-  const positionedNodes = useMemo(() => {
+  const focusedLayout = useMemo(() => {
     if (!focusSelection && !selectedCycle && !focusedGroupId) {
-      return renderedNodes;
+      return null;
     }
 
-    return layoutFocusedNodes(renderedNodes, renderedEdges);
+    return layoutFocusedGraph(renderedNodes, renderedEdges);
   }, [
     focusSelection,
     focusedGroupId,
     renderedEdges,
     renderedNodes,
     selectedCycle,
+  ]);
+
+  const positionedNodes = focusedLayout ? focusedLayout.nodes : renderedNodes;
+
+  const routedEdges = useMemo(() => {
+    const activeRoutes =
+      graphViewMode === "directories"
+        ? directoryLayout.edgeRoutes
+        : focusedLayout?.edgeRoutes;
+
+    return renderedEdges.map((edge) => {
+      if (activeRoutes) {
+        const routePoints = activeRoutes.get(edge.id);
+
+        return {
+          ...edge,
+          type: "routed",
+          data: {
+            ...edge.data,
+            routePoints:
+              routePoints && routePoints.length >= 2
+                ? routePoints
+                : undefined,
+          },
+        };
+      }
+
+      const routePoints = (edge.data as { routePoints?: RoutePoint[] } | undefined)
+        ?.routePoints;
+
+      if (!routePoints || routePoints.length < 2) {
+        return edge;
+      }
+
+      return {
+        ...edge,
+        type: "routed",
+        data: {
+          ...edge.data,
+          routePoints,
+        },
+      };
+    });
+  }, [
+    directoryLayout.edgeRoutes,
+    focusedLayout?.edgeRoutes,
+    graphViewMode,
+    renderedEdges,
   ]);
 
   // Display nodes
@@ -599,7 +722,7 @@ export default function GraphCanvas({
 
   const displayEdges = useMemo(
     () =>
-      renderedEdges.map((edge) => {
+      routedEdges.map((edge) => {
         if (selectedCycle) {
           const isCycleEdge =
             selectedCycleNodeIds.has(edge.source) &&
@@ -677,7 +800,7 @@ export default function GraphCanvas({
         };
       }),
     [
-      renderedEdges,
+      routedEdges,
       selectedCycle,
       selectedCycleNodeIds,
       selectedNode,
@@ -1000,6 +1123,7 @@ export default function GraphCanvas({
     const state = readUrlState();
     if (!state) return;
 
+    /* eslint-disable react-hooks/set-state-in-effect -- URL view state is restored once graph data is ready */
     if (state.search) setSearch(state.search);
     if (state.view === "files" || state.view === "directories") {
       setGraphViewModeOverride(state.view);
@@ -1007,6 +1131,7 @@ export default function GraphCanvas({
 
     if (state.showIsolated === "1") setShowIsolated(true);
     if (state.showIsolated === "0") setShowIsolated(false);
+    /* eslint-enable react-hooks/set-state-in-effect */
 
     if (state.cycle) {
       const index = Number(state.cycle);
@@ -1070,6 +1195,7 @@ export default function GraphCanvas({
         nodes={displayNodes}
         edges={displayEdges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         fitView
         onlyRenderVisibleElements
         fitViewOptions={{

@@ -65,8 +65,25 @@ const ISOLATED_MAX_WIDTH = 1900;
 // TYPES
 // ==================================================
 
+interface RoutePoint {
+  x: number;
+  y: number;
+}
+
+interface ElkRouteSection {
+  startPoint?: RoutePoint;
+  endPoint?: RoutePoint;
+  bendPoints?: RoutePoint[];
+}
+
+interface ElkRouteEdge {
+  id: string;
+  sections?: ElkRouteSection[];
+}
+
 interface LayoutBlock {
   nodes: Node[];
+  edgeRoutes: Map<string, RoutePoint[]>;
   width: number;
   height: number;
 }
@@ -156,7 +173,8 @@ export async function createELKGraph(viewModel: GraphViewModel): Promise<{
   // 5. Pack connected components
   // ------------------------------------------------
 
-  const connectedNodes = packConnectedComponents(connectedLayouts);
+  const packedConnected = packConnectedComponents(connectedLayouts);
+  const connectedNodes = packedConnected.nodes;
 
   // ------------------------------------------------
   // 6. Calculate connected graph bounds
@@ -200,25 +218,34 @@ export async function createELKGraph(viewModel: GraphViewModel): Promise<{
   // 10. React Flow edges
   // ------------------------------------------------
 
-  const edges: Edge[] = viewModel.edges.map((edge) => ({
-    id: edge.id,
+  const edges: Edge[] = viewModel.edges.map((edge) => {
+    const routePoints = packedConnected.edgeRoutes.get(edge.id);
 
-    source: edge.source,
+    return {
+      id: edge.id,
 
-    target: edge.target,
+      source: edge.source,
 
-    type: "smoothstep",
+      target: edge.target,
 
-    animated: false,
+      type: "routed",
 
-    style: {
-      stroke: "#52525b",
+      animated: false,
 
-      strokeWidth: 1.5,
+      data: {
+        routePoints:
+          routePoints && routePoints.length >= 2 ? routePoints : undefined,
+      },
 
-      opacity: 0.7,
-    },
-  }));
+      style: {
+        stroke: "#52525b",
+
+        strokeWidth: 1.5,
+
+        opacity: 0.7,
+      },
+    };
+  });
 
   return {
     nodes,
@@ -331,6 +358,31 @@ async function layoutConnectedComponent(componentNodes: GraphViewNode[], compone
   });
 
   // ------------------------------------------------
+  // Extract ELK edge routes.
+  //
+  // ELK routes edges around nodes. Using those bend
+  // points (instead of an unconstrained smoothstep
+  // path) keeps arrows from crossing intermediate
+  // nodes, including back edges in cycles.
+  // ------------------------------------------------
+
+  const edgeRoutes = new Map<string, RoutePoint[]>();
+
+  for (const edge of (result.edges ?? []) as ElkRouteEdge[]) {
+    const points: RoutePoint[] = [];
+
+    for (const section of edge.sections ?? []) {
+      if (section.startPoint) points.push({ ...section.startPoint });
+      for (const bendPoint of section.bendPoints ?? []) {
+        points.push({ ...bendPoint });
+      }
+      if (section.endPoint) points.push({ ...section.endPoint });
+    }
+
+    edgeRoutes.set(edge.id, points);
+  }
+
+  // ------------------------------------------------
   // Normalize
   //
   // ELK already gives useful coordinates, but
@@ -338,7 +390,17 @@ async function layoutConnectedComponent(componentNodes: GraphViewNode[], compone
   // a predictable origin.
   // ------------------------------------------------
 
-  normalizeNodes(nodes);
+  const shift = normalizeNodes(nodes);
+
+  for (const [edgeId, points] of edgeRoutes) {
+    edgeRoutes.set(
+      edgeId,
+      points.map((point) => ({
+        x: point.x + shift.x,
+        y: point.y + shift.y,
+      })),
+    );
+  }
 
   // ------------------------------------------------
   // Calculate actual bounds
@@ -353,6 +415,8 @@ async function layoutConnectedComponent(componentNodes: GraphViewNode[], compone
   return {
     nodes,
 
+    edgeRoutes,
+
     width: bounds.maxX - bounds.minX + COMPONENT_PADDING,
 
     height: bounds.maxY - bounds.minY + COMPONENT_PADDING,
@@ -363,12 +427,16 @@ async function layoutConnectedComponent(componentNodes: GraphViewNode[], compone
 // PACK CONNECTED COMPONENTS
 // ==================================================
 
-function packConnectedComponents(layouts: LayoutBlock[]): Node[] {
+function packConnectedComponents(layouts: LayoutBlock[]): {
+  nodes: Node[];
+  edgeRoutes: Map<string, RoutePoint[]>;
+} {
   if (layouts.length === 0) {
-    return [];
+    return { nodes: [], edgeRoutes: new Map() };
   }
 
   const result: Node[] = [];
+  const edgeRoutes = new Map<string, RoutePoint[]>();
 
   let cursorX = 0;
 
@@ -405,6 +473,16 @@ function packConnectedComponents(layouts: LayoutBlock[]): Node[] {
       });
     }
 
+    for (const [edgeId, points] of layout.edgeRoutes) {
+      edgeRoutes.set(
+        edgeId,
+        points.map((point) => ({
+          x: point.x + cursorX,
+          y: point.y + cursorY,
+        })),
+      );
+    }
+
     // ------------------------------------------------
     // Move cursor
     // ------------------------------------------------
@@ -414,7 +492,7 @@ function packConnectedComponents(layouts: LayoutBlock[]): Node[] {
     rowHeight = Math.max(rowHeight, layout.height);
   }
 
-  return result;
+  return { nodes: result, edgeRoutes };
 }
 
 // ==================================================
@@ -541,6 +619,8 @@ function layoutIsolatedFolder(folder: string, files: GraphViewNode[]): LayoutBlo
   return {
     nodes,
 
+    edgeRoutes: new Map(),
+
     width,
 
     height,
@@ -595,9 +675,9 @@ function getFolder(filePath: string): string {
 // NORMALIZE
 // ==================================================
 
-function normalizeNodes(nodes: Node[]) {
+function normalizeNodes(nodes: Node[]): RoutePoint {
   if (nodes.length === 0) {
-    return;
+    return { x: 0, y: 0 };
   }
 
   let minX = Infinity;
@@ -610,13 +690,20 @@ function normalizeNodes(nodes: Node[]) {
     minY = Math.min(minY, node.position.y);
   }
 
+  const shift = {
+    x: -minX + COMPONENT_PADDING,
+    y: -minY + COMPONENT_PADDING,
+  };
+
   for (const node of nodes) {
     node.position = {
-      x: node.position.x - minX + COMPONENT_PADDING,
+      x: node.position.x + shift.x,
 
-      y: node.position.y - minY + COMPONENT_PADDING,
+      y: node.position.y + shift.y,
     };
   }
+
+  return shift;
 }
 
 // ==================================================

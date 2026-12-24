@@ -5,6 +5,7 @@ node_modules/
 dist/
 build/
 frontend/.next/
+frontend/.next-e2e/
 out/
 
 # TypeScript and tooling caches

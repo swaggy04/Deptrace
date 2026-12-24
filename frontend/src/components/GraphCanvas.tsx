@@ -9,6 +9,8 @@ import {
   MiniMap,
   Panel,
   ReactFlow,
+  getNodesBounds,
+  getViewportForBounds,
   useReactFlow,
   type Edge,
   type Node,
@@ -299,7 +301,9 @@ export default function GraphCanvas({
 
   const fileRequestController = useRef<AbortController | null>(null);
 
-  const { setCenter, getNode, fitView } = useReactFlow();
+  const { setCenter, getNode, setViewport } = useReactFlow();
+  const canvasContainerRef = useRef<HTMLDivElement | null>(null);
+  const displayedNodesRef = useRef<Node[]>([]);
 
   const graphViewMode =
     graphViewModeOverride ??
@@ -862,6 +866,7 @@ export default function GraphCanvas({
   );
 
   useEffect(() => {
+    displayedNodesRef.current = displayNodes;
     displayedNodeIdsRef.current = displayNodes
       .filter((node) => (node.data as FileNodeData | undefined)?.kind !== "directory")
       .map((node) => node.id);
@@ -962,24 +967,53 @@ export default function GraphCanvas({
     ],
   );
 
+  // The summary sidebar and top bars float over the canvas. Fit the graph
+  // into the clear area beside them so leftmost boxes stay visible/clickable.
+  const fitGraphToView = useCallback(
+    (nodes: Node[], animated = false) => {
+      const container = canvasContainerRef.current;
+      const width = container?.clientWidth ?? 0;
+      const height = container?.clientHeight ?? 0;
+
+      if (nodes.length === 0 || width === 0 || height === 0) {
+        return;
+      }
+
+      const leftInset = Math.min(336, width * 0.35);
+      const topInset = Math.min(140, height * 0.2);
+      const rightInset = 40;
+      const bottomInset = 72;
+      const usableWidth = Math.max(160, width - leftInset - rightInset);
+      const usableHeight = Math.max(160, height - topInset - bottomInset);
+
+      const bounds = getNodesBounds(nodes);
+      const view = getViewportForBounds(bounds, usableWidth, usableHeight, 0.08, 1.05, 0.06);
+
+      void setViewport(
+        {
+          x: view.x + leftInset,
+          y: view.y + topInset,
+          zoom: view.zoom,
+        },
+        { duration: animated ? 300 : 0 },
+      );
+    },
+    [setViewport],
+  );
+
   useEffect(() => {
     if (displayNodes.length === 0) {
       return;
     }
 
     const frame = window.requestAnimationFrame(() => {
-      void fitView({
-        padding: 0.18,
-        maxZoom: 1.05,
-        minZoom: 0.08,
-        duration: 300,
-      });
+      fitGraphToView(displayedNodesRef.current, true);
     });
 
     return () => window.cancelAnimationFrame(frame);
   }, [
     displayNodes.length,
-    fitView,
+    fitGraphToView,
     effectiveShowIsolated,
     focusedGroupId,
     graphViewMode,
@@ -1345,7 +1379,7 @@ export default function GraphCanvas({
     : stats?.unresolvedImportSpecifiers ?? [];
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#09090b]">
+    <div ref={canvasContainerRef} className="relative h-full w-full overflow-hidden bg-[#09090b]">
       {nodes.length === 0 && !analyzing && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-6">
           <div className="max-w-lg text-center">
@@ -1389,13 +1423,7 @@ export default function GraphCanvas({
         edges={displayEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
-        fitView
         onlyRenderVisibleElements
-        fitViewOptions={{
-          padding: 0.18,
-          maxZoom: 1.05,
-          minZoom: 0.08,
-        }}
         minZoom={0.04}
         maxZoom={2}
         nodesConnectable={false}

@@ -158,6 +158,11 @@ router.post("/analyze", analysisRateLimit, async (req, res) => {
     req.removeListener("aborted", abortForClientDisconnect);
     res.removeListener("close", abortForClientDisconnect);
 
+    // Release capacity before async cleanup. The client has already received
+    // the response, so holding a slot during disk cleanup causes spurious 429s
+    // on immediate follow-up analyses. releaseAnalysis() is idempotent.
+    releaseAnalysis();
+
     if (repositoryPath) {
       try {
         await cleanupRepository(repositoryPath);
@@ -165,8 +170,6 @@ router.post("/analyze", analysisRateLimit, async (req, res) => {
         console.error("Repository cleanup failed:", cleanupError);
       }
     }
-
-    releaseAnalysis();
   }
 });
 

@@ -8,15 +8,18 @@
  *
  * Usage:
  *   node scripts/e2e-real-repos.mjs [--out=../e2e-results.json]
+ *                                   [--frontend-port=3000] [--backend-port=3001]
+ *                                   [--frontend-dist=.next]
  *
- * Starts the real production backend (http://localhost:3001) and frontend
- * (http://localhost:3000), drives the UI in headless Chrome via playwright-core,
- * analyzes real public GitHub repositories, and validates graph/cycle/search/
- * directory/file-inspector behavior inside the browser.
+ * Starts the real production backend and frontend, drives the UI in headless
+ * Chrome via playwright-core, analyzes real public GitHub repositories, and
+ * validates graph/cycle/search/directory/file-inspector behavior in the browser.
  *
- * Ports 3000/3001 must be free. The backend is started with an elevated
- * MAX_ANALYSES_PER_WINDOW so the E2E suite itself is not rate limited; the
- * rate limiter is exercised separately by backend/scripts/load-test.mjs.
+ * The configured ports must be free. When using a non-default backend port,
+ * build the frontend with NEXT_PUBLIC_API_URL set to that backend URL first
+ * (the API base URL is inlined at build time). The backend is started with an
+ * elevated MAX_ANALYSES_PER_WINDOW so the E2E suite itself is not rate limited;
+ * the rate limiter is exercised separately by backend/scripts/load-test.mjs.
  */
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -32,10 +35,8 @@ const repoRoot = path.resolve(frontendDir, "..");
 const backendDir = path.join(repoRoot, "backend");
 const artifactsDir = path.join(repoRoot, "artifacts", "e2e");
 
-const BACKEND_PORT = 3001;
-const FRONTEND_PORT = 3000;
-const BACKEND_URL = `http://localhost:${BACKEND_PORT}`;
-const FRONTEND_URL = `http://localhost:${FRONTEND_PORT}`;
+const DEFAULT_BACKEND_PORT = 3001;
+const DEFAULT_FRONTEND_PORT = 3000;
 
 const REPOSITORIES = [
   {
@@ -71,10 +72,11 @@ const REPOSITORIES = [
   {
     slug: "pmndrs/valtio",
     category: "TypeScript repository using tsconfig path aliases",
-    expectedFiles: 120,
-    expectedParsedFiles: 120,
+    // Upstream HEAD floats; these counts match the commit recorded in each run's result.
+    expectedFiles: 126,
+    expectedParsedFiles: 126,
     expectedCycles: 0,
-    expectedEdges: 133,
+    expectedEdges: 145,
     fileMode: "directories",
     inspectFile: "src/index.ts",
   },
@@ -101,18 +103,29 @@ const REPOSITORIES = [
 ];
 
 function parseArgs(argv) {
-  const args = { out: path.join(repoRoot, "e2e-results.json") };
+  const args = {
+    out: path.join(repoRoot, "e2e-results.json"),
+    frontendPort: DEFAULT_FRONTEND_PORT,
+    backendPort: DEFAULT_BACKEND_PORT,
+    frontendDist: ".next",
+  };
   for (const raw of argv) {
     const [key, value] = raw.replace(/^--/, "").split("=");
     if (key === "out") args.out = path.resolve(process.cwd(), value);
+    else if (key === "frontend-port") args.frontendPort = positiveInt(value, key);
+    else if (key === "backend-port") args.backendPort = positiveInt(value, key);
+    else if (key === "frontend-dist") args.frontendDist = value;
     else throw new Error(`Unknown argument: ${raw}`);
   }
   return args;
 }
 
-function round(value, digits = 2) {
-  const factor = 10 ** digits;
-  return Math.round(value * factor) / factor;
+function positiveInt(value, name) {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`--${name} must be a positive integer`);
+  }
+  return parsed;
 }
 
 function getCommit(slug) {
@@ -233,6 +246,10 @@ async function main() {
   let frontendProcess = null;
   let browser = null;
 
+  const backendUrl = `http://localhost:${args.backendPort}`;
+  const frontendUrl = `http://localhost:${args.frontendPort}`;
+  const frontendDistDir = path.join(frontendDir, args.frontendDist);
+
   const chromePath = findChrome();
   if (!chromePath) {
     throw new Error("Google Chrome not found. Set CHROME_PATH to a Chrome/Chromium executable.");
@@ -240,12 +257,12 @@ async function main() {
   if (!existsSync(path.join(backendDir, "dist", "server.js"))) {
     throw new Error("Backend build missing. Run `npm run build` in backend first.");
   }
-  if (!existsSync(path.join(frontendDir, ".next", "BUILD_ID"))) {
-    throw new Error("Frontend production build missing. Run `npm run build` in frontend first.");
+  if (!existsSync(path.join(frontendDistDir, "BUILD_ID"))) {
+    throw new Error(`Frontend production build missing at ${frontendDistDir}. Run \`npm run build\` in frontend first.`);
   }
-  if (!(await canListenOnPort(BACKEND_PORT)) || !(await canListenOnPort(FRONTEND_PORT))) {
+  if (!(await canListenOnPort(args.backendPort)) || !(await canListenOnPort(args.frontendPort))) {
     throw new Error(
-      `Ports ${BACKEND_PORT}/${FRONTEND_PORT} must be free for the E2E suite. Stop any running dev servers first.`,
+      `Ports ${args.backendPort}/${args.frontendPort} must be free for the E2E suite. Stop any running dev servers first.`,
     );
   }
 
@@ -256,25 +273,25 @@ async function main() {
       cwd: backendDir,
       env: {
         ...process.env,
-        PORT: String(BACKEND_PORT),
-        CORS_ORIGIN: FRONTEND_URL,
+        PORT: String(args.backendPort),
+        CORS_ORIGIN: frontendUrl,
         MAX_ANALYSES_PER_WINDOW: "1000",
         RATE_LIMIT_WINDOW_MS: "60000",
       },
     });
 
     const nextBin = path.join(frontendDir, "node_modules", "next", "dist", "bin", "next");
-    frontendProcess = startProcess(process.execPath, [nextBin, "start", "-p", String(FRONTEND_PORT)], {
+    frontendProcess = startProcess(process.execPath, [nextBin, "start", "-p", String(args.frontendPort)], {
       cwd: frontendDir,
       env: {
         ...process.env,
-        NEXT_PUBLIC_API_URL: BACKEND_URL,
+        NEXT_DIST_DIR: args.frontendDist,
       },
     });
 
     await Promise.all([
-      waitForUrl(`${BACKEND_URL}/health`, 20_000, "backend"),
-      waitForUrl(FRONTEND_URL, 40_000, "frontend"),
+      waitForUrl(`${backendUrl}/health`, 20_000, "backend"),
+      waitForUrl(frontendUrl, 40_000, "frontend"),
     ]);
 
     browser = await chromium.launch({
@@ -297,12 +314,11 @@ async function main() {
       }
     });
 
-    await page.goto(FRONTEND_URL, { waitUntil: "networkidle" });
+    await page.goto(frontendUrl, { waitUntil: "networkidle" });
 
     for (const repo of REPOSITORIES) {
       const url = `https://github.com/${repo.slug}`;
       const safeSlug = repo.slug.replace("/", "__");
-      const screenshotPath = path.join(artifactsDir, `${safeSlug}.png`);
       const repoStart = Date.now();
 
       process.stderr.write(`[e2e] analyzing ${repo.slug} (${repo.category})...\n`);
@@ -360,7 +376,7 @@ async function main() {
           );
         }
 
-        await page.getByText(`${body.stats.totalFiles} files analyzed`, { exact: true }).waitFor({
+        await page.getByText(`${body.stats.totalFiles} files mapped`, { exact: true }).waitFor({
           state: "visible",
           timeout: 30_000,
         });
@@ -397,22 +413,22 @@ async function main() {
         result.assertions.noFailedFiles = body.stats.failedFiles === 0;
         result.assertions.edges = body.edges.length === repo.expectedEdges;
         result.assertions.cycles = body.cycles.length === repo.expectedCycles;
-        result.assertions.overviewVisible = bodyTextLower.includes("analysis overview");
+        result.assertions.projectSummaryVisible = bodyTextLower.includes("project summary");
         result.assertions.canvasRendered = renderedNodes > 0;
-        result.assertions.filesAnalyzedBanner = bodyText.includes(
-          `${body.stats.totalFiles} files analyzed`,
+        result.assertions.filesMappedBanner = bodyText.includes(
+          `${body.stats.totalFiles} files mapped`,
         );
 
         // Directory overview / drill-down behavior for >60-file repositories.
         if (repo.fileMode === "directories") {
-          const directoriesSearch = page.getByPlaceholder("Search directories...");
+          const directoriesSearch = page.getByPlaceholder("Find a folder... (/)");
           result.assertions.directoryModeDefault = await directoriesSearch.isVisible();
           result.assertions.directoryGroupsRendered = renderedGroups > 0;
 
           if (renderedGroups > 0) {
             try {
               await page.locator(".react-flow__node-group").first().click({ timeout: 10_000 });
-              await page.getByText("Focused directory", { exact: true }).waitFor({
+              await page.getByText("Looking inside one folder", { exact: true }).waitFor({
                 state: "visible",
                 timeout: 10_000,
               });
@@ -421,7 +437,7 @@ async function main() {
               await page.screenshot({ path: drillScreenshot });
               result.screenshots.push(path.relative(repoRoot, drillScreenshot).replace(/\\/g, "/"));
               await page.getByRole("button", { name: "Clear", exact: true }).click();
-              await page.getByText("Focused directory", { exact: true }).waitFor({
+              await page.getByText("Looking inside one folder", { exact: true }).waitFor({
                 state: "hidden",
                 timeout: 10_000,
               });
@@ -458,18 +474,18 @@ async function main() {
         // Switch to file view, validate search empty-state, then inspect a file.
         if (repo.fileMode === "directories") {
           await page.getByRole("button", { name: "Files", exact: true }).click();
-          await page.getByPlaceholder("Search files...").waitFor({
+          await page.getByPlaceholder("Find a file... (/)").waitFor({
             state: "visible",
             timeout: 10_000,
           });
         }
 
-        const searchInput = page.getByPlaceholder("Search files...");
+        const searchInput = page.getByPlaceholder("Find a file... (/)");
         await searchInput.waitFor({ state: "visible", timeout: 15_000 });
 
         if (repo.slug === "chalk/chalk") {
           await searchInput.fill("zzzz-no-such-file-4242");
-          await page.getByText("No files found", { exact: true }).waitFor({
+          await page.getByText("No matches found", { exact: true }).waitFor({
             state: "visible",
             timeout: 10_000,
           });
@@ -491,12 +507,14 @@ async function main() {
           state: "visible",
           timeout: 15_000,
         });
-        await inspector.getByText(repo.inspectFile, { exact: true }).waitFor({
+        // The path appears both as the file heading and in the folder
+        // breadcrumb, so scope to the first exact match.
+        await inspector.getByText(repo.inspectFile, { exact: true }).first().waitFor({
           state: "visible",
           timeout: 15_000,
         });
         await page
-          .getByText("Analyzing dependency relationships...", { exact: true })
+          .getByText("Reading how this file connects...", { exact: true })
           .waitFor({ state: "hidden", timeout: 15_000 })
           .catch(() => undefined);
         await inspector.getByText("Dependencies", { exact: true }).waitFor({
@@ -517,7 +535,7 @@ async function main() {
           excerpt: inspectorText.slice(0, 500),
         };
         result.assertions.inspectorOpened =
-          inspectorTextLower.includes("depends on") &&
+          inspectorTextLower.includes("uses") &&
           inspectorTextLower.includes("used by") &&
           inspectorTextLower.includes("dependencies") &&
           inspectorTextLower.includes("dependents") &&
@@ -553,7 +571,10 @@ async function main() {
       );
     }
 
-    // UI error handling scenario.
+    // UI error handling scenario. The deliberate 400 response produces one
+    // expected browser console error; only ignore that one message, never all
+    // "Failed to load resource" errors (they can hide real broken assets/APIs).
+    const errorsBeforeInvalidUrl = pageErrors.length;
     let errorScenario = null;
     try {
       const input = page.getByPlaceholder(/https:\/\/github\.com\/owner\/repository/);
@@ -576,9 +597,21 @@ async function main() {
       failures.push(`ui-error-scenario: ${error.message}`);
     }
 
-    const cleanPageErrors = pageErrors.filter(
-      (message) => !message.includes("favicon") && !message.includes("Failed to load resource"),
-    );
+    const expectedInvalidUrlError =
+      "console: Failed to load resource: the server responded with a status of 400 (Bad Request)";
+    let expectedErrorSeen = false;
+    const scenarioErrors = pageErrors.slice(errorsBeforeInvalidUrl).filter((message) => {
+      if (message.includes("favicon")) return false;
+      if (!expectedErrorSeen && message === expectedInvalidUrlError) {
+        expectedErrorSeen = true;
+        return false;
+      }
+      return true;
+    });
+    const cleanPageErrors = [
+      ...pageErrors.slice(0, errorsBeforeInvalidUrl).filter((message) => !message.includes("favicon")),
+      ...scenarioErrors,
+    ];
     if (cleanPageErrors.length > 0) {
       failures.push(`browser page errors: ${cleanPageErrors.join(" | ")}`);
     }
@@ -590,8 +623,8 @@ async function main() {
       meta: {
         startedAt: startedAt.toISOString(),
         durationMs,
-        frontendUrl: FRONTEND_URL,
-        backendUrl: BACKEND_URL,
+        frontendUrl,
+        backendUrl,
         browser: `Chrome ${browserVersion} (playwright-core, headless, ${chromePath})`,
         backendConfig: {
           MAX_ANALYSES_PER_WINDOW: 1000,

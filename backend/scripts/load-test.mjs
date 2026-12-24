@@ -40,6 +40,7 @@ function parseArgs(argv) {
   const args = {
     out: path.join(repoRoot, "load-test-results.json"),
     repo: "chalk/chalk",
+    backendDist: "dist",
     worker: null,
     concurrency: null,
   };
@@ -48,6 +49,7 @@ function parseArgs(argv) {
     const [key, value] = raw.replace(/^--/, "").split("=");
     if (key === "out") args.out = path.resolve(process.cwd(), value);
     else if (key === "repo") args.repo = value;
+    else if (key === "backend-dist") args.backendDist = value;
     else if (key === "worker") args.worker = value;
     else if (key === "concurrency") args.concurrency = Number(value);
     else throw new Error(`Unknown argument: ${raw}`);
@@ -86,8 +88,9 @@ function summarize(values) {
   };
 }
 
-function requireDist(relativePath) {
-  const absolutePath = path.join(backendDir, "dist", relativePath);
+function requireDist(relativePath, distDir = "dist") {
+  const baseDir = path.isAbsolute(distDir) ? distDir : path.join(backendDir, distDir);
+  const absolutePath = path.join(baseDir, relativePath);
   if (!existsSync(absolutePath)) {
     throw new Error(
       `Missing built file ${path.relative(backendDir, absolutePath)}. Run "npm run build" in backend first.`,
@@ -96,8 +99,8 @@ function requireDist(relativePath) {
   return require(absolutePath);
 }
 
-async function startServer() {
-  const { createApp } = requireDist("app.js");
+async function startServer(distDir = "dist") {
+  const { createApp } = requireDist("app.js", distDir);
   const app = createApp();
 
   const server = await new Promise((resolve, reject) => {
@@ -156,7 +159,7 @@ async function runCapacityWorker(args) {
   }
 
   const url = `https://github.com/${args.repo}`;
-  const { server, baseUrl } = await startServer();
+  const { server, baseUrl } = await startServer(args.backendDist);
   const health = await fetch(`${baseUrl}/health`);
   await health.json();
 
@@ -226,9 +229,9 @@ async function runCapacityWorker(args) {
   };
 }
 
-async function runRateLimitWorker() {
+async function runRateLimitWorker(args) {
   const url = "https://gitlab.com/example/invalid"; // rejected before cloning by URL validation
-  const { server, baseUrl } = await startServer();
+  const { server, baseUrl } = await startServer(args.backendDist);
   await (await fetch(`${baseUrl}/health`)).json();
 
   const windowStartedAt = performance.now();
@@ -332,7 +335,7 @@ async function main() {
   }
 
   if (args.worker === "rate-limit") {
-    const result = await runRateLimitWorker();
+    const result = await runRateLimitWorker(args);
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return;
   }
@@ -364,7 +367,12 @@ async function main() {
     process.stderr.write(`[load-test] concurrency=${level} (capacity=${CAPACITY_LIMIT})...\n`);
     try {
       const result = await spawnWorker(
-        ["--worker=capacity", `--concurrency=${level}`, `--repo=${args.repo}`],
+        [
+          "--worker=capacity",
+          `--concurrency=${level}`,
+          `--repo=${args.repo}`,
+          `--backend-dist=${args.backendDist}`,
+        ],
         {
           MAX_CONCURRENT_ANALYSES: String(CAPACITY_LIMIT),
           MAX_ANALYSES_PER_WINDOW: "1000",
@@ -383,11 +391,14 @@ async function main() {
 
   process.stderr.write("[load-test] rate-limit 3 requests / 2s window + recovery after reset...\n");
   try {
-    results.rateLimit = await spawnWorker(["--worker=rate-limit"], {
-      MAX_CONCURRENT_ANALYSES: String(CAPACITY_LIMIT),
-      MAX_ANALYSES_PER_WINDOW: "3",
-      RATE_LIMIT_WINDOW_MS: "2000",
-    });
+    results.rateLimit = await spawnWorker(
+      ["--worker=rate-limit", `--backend-dist=${args.backendDist}`],
+      {
+        MAX_CONCURRENT_ANALYSES: String(CAPACITY_LIMIT),
+        MAX_ANALYSES_PER_WINDOW: "3",
+        RATE_LIMIT_WINDOW_MS: "2000",
+      },
+    );
     process.stderr.write(
       `[load-test] rate-limit: statuses ${JSON.stringify(results.rateLimit.firstWindow.map((r) => r.status))}, afterReset=${results.rateLimit.afterReset.status}, assertions=${JSON.stringify(results.rateLimit.assertions)}\n`,
     );
@@ -396,9 +407,31 @@ async function main() {
     process.stderr.write(`[load-test] rate-limit FAILED: ${error.message}\n`);
   }
 
+  const failures = [];
+  for (const capacity of results.capacity) {
+    if (capacity.error) {
+      failures.push(`capacity=${capacity.concurrency}: ${capacity.error}`);
+      continue;
+    }
+    for (const [name, passed] of Object.entries(capacity.assertions ?? {})) {
+      if (!passed) failures.push(`capacity=${capacity.concurrency}: assertion ${name} failed`);
+    }
+  }
+  for (const [name, passed] of Object.entries(results.rateLimit?.assertions ?? {})) {
+    if (!passed) failures.push(`rate-limit: assertion ${name} failed`);
+  }
+  if (results.rateLimit?.error) failures.push(`rate-limit: ${results.rateLimit.error}`);
+
+  results.success = failures.length === 0;
+  results.failures = failures;
+
   await mkdir(path.dirname(args.out), { recursive: true });
   await writeFile(args.out, `${JSON.stringify(results, null, 2)}\n`, "utf-8");
-  process.stderr.write(`[load-test] wrote ${args.out}\n`);
+  process.stderr.write(`[load-test] wrote ${args.out}; failures=${failures.length}\n`);
+
+  if (failures.length > 0) {
+    process.exitCode = 1;
+  }
 }
 
 main().catch((error) => {

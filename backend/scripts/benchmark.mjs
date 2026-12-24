@@ -53,6 +53,7 @@ function parseArgs(argv) {
     apiRuns: 3,
     only: "all",
     out: path.join(repoRoot, "benchmark-results.json"),
+    backendDist: "dist",
     worker: null,
   };
 
@@ -72,6 +73,7 @@ function parseArgs(argv) {
     else if (key === "slug") args.slug = value;
     else if (key === "label") args.label = value;
     else if (key === "worker") args.worker = value;
+    else if (key === "backend-dist") args.backendDist = value;
     else throw new Error(`Unknown argument: ${raw}`);
   }
 
@@ -179,8 +181,9 @@ async function spawnWorker(workerArgs, envOverrides = {}) {
   });
 }
 
-function requireDist(relativePath) {
-  const absolutePath = path.join(backendDir, "dist", relativePath);
+function requireDist(relativePath, distDir = "dist") {
+  const baseDir = path.isAbsolute(distDir) ? distDir : path.join(backendDir, distDir);
+  const absolutePath = path.join(baseDir, relativePath);
   if (!existsSync(absolutePath)) {
     throw new Error(
       `Missing built file ${path.relative(backendDir, absolutePath)}. Run "npm run build" in backend first.`,
@@ -348,7 +351,10 @@ async function runRealWorker(args) {
   try {
     if (!args.slug) throw new Error("Real worker requires --slug");
     const url = `https://github.com/${args.slug}`;
-    const { cloneRepository, cleanupRepository } = requireDist("services/repository.service.js");
+    const { cloneRepository, cleanupRepository } = requireDist(
+      "services/repository.service.js",
+      args.backendDist,
+    );
     const { promisify } = require("util");
     const { execFile } = require("child_process");
     const execFileAsync = promisify(execFile);
@@ -375,8 +381,8 @@ async function runRealWorker(args) {
       // API end-to-end measurement on the same local clone source, submitted
       // through the actual Express app so clone, cleanup, and serialization are
       // all included in user-perceived server time.
-      const { createApp } = requireDist("app.js");
-      const { deleteAnalysis } = requireDist("services/analysis-store.service.js");
+      const { createApp } = requireDist("app.js", args.backendDist);
+      const { deleteAnalysis } = requireDist("services/analysis-store.service.js", args.backendDist);
       const app = createApp();
 
       const server = await new Promise((resolve, reject) => {
@@ -411,25 +417,29 @@ async function runRealWorker(args) {
             errorCode: body.error?.code ?? null,
           });
 
-          if (response.status === 200 && run === args.apiRuns - 1) {
-            const candidate =
-              body.edges?.[0]?.target ??
-              body.nodes.find((node) => node.id.includes("/"))?.id ??
-              body.nodes[0]?.id;
-            if (candidate) {
-              const fileStartedAt = performance.now();
-              const fileResponse = await fetch(
-                `${baseUrl}/api/analyze/${body.analysisId}/file/${encodeURIComponent(candidate)}`,
-              );
-              const fileBody = await fileResponse.json();
-              fileApiSample = {
-                file: candidate,
-                status: fileResponse.status,
-                totalMs: round(performance.now() - fileStartedAt),
-                dependencies: fileBody.dependencies?.direct?.length ?? null,
-                dependents: fileBody.dependents?.direct?.length ?? null,
-              };
+          if (response.status === 200) {
+            if (run === args.apiRuns - 1) {
+              const candidate =
+                body.edges?.[0]?.target ??
+                body.nodes.find((node) => node.id.includes("/"))?.id ??
+                body.nodes[0]?.id;
+              if (candidate) {
+                const fileStartedAt = performance.now();
+                const fileResponse = await fetch(
+                  `${baseUrl}/api/analyze/${body.analysisId}/file/${encodeURIComponent(candidate)}`,
+                );
+                const fileBody = await fileResponse.json();
+                fileApiSample = {
+                  file: candidate,
+                  status: fileResponse.status,
+                  totalMs: round(performance.now() - fileStartedAt),
+                  dependencies: fileBody.dependencies?.direct?.length ?? null,
+                  dependents: fileBody.dependents?.direct?.length ?? null,
+                };
+              }
             }
+            // Release every analysis so earlier API runs do not inflate the
+            // memory footprint of later runs (the store is capped at 100).
             deleteAnalysis(body.analysisId);
           }
         }
@@ -658,6 +668,7 @@ async function main() {
             `--label=${repo.label}`,
             `--real-runs=${args.realRuns}`,
             `--api-runs=${args.apiRuns}`,
+            `--backend-dist=${args.backendDist}`,
           ],
           workerEnv,
         );
@@ -683,9 +694,25 @@ async function main() {
     }
   }
 
+  const failures = results.real
+    .filter(
+      (entry) =>
+        entry.clone?.success === false ||
+        (entry.processing && entry.processing.success !== entry.processing.runs) ||
+        (entry.api && entry.api.failure > 0),
+    )
+    .map((entry) => entry.slug);
+
+  results.success = failures.length === 0;
+  results.failures = failures;
+
   await mkdir(path.dirname(args.out), { recursive: true });
   await writeFile(args.out, `${JSON.stringify(results, null, 2)}\n`, "utf-8");
-  process.stderr.write(`[benchmark] wrote ${args.out}\n`);
+  process.stderr.write(`[benchmark] wrote ${args.out}; failures=${failures.length}\n`);
+
+  if (failures.length > 0) {
+    process.exitCode = 1;
+  }
 }
 
 main().catch((error) => {

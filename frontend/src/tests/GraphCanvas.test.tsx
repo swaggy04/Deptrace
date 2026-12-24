@@ -86,6 +86,7 @@ vi.mock("@xyflow/react", () => ({
     getNode: (id: string) =>
       originalNodes.find((node) => node.id === id),
     fitView: vi.fn().mockResolvedValue(undefined),
+    setViewport: vi.fn().mockResolvedValue(undefined),
   }),
 }));
 

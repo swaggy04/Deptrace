@@ -55,7 +55,12 @@ interface GraphCanvasProps {
   setRepositoryUrl: React.Dispatch<React.SetStateAction<string>>;
   onAnalyze: () => Promise<void>;
   analyzing: boolean;
+  arrangingMap?: boolean;
 }
+
+// Above this many links, the continuous dash animation costs more than it
+// adds. The dashed line style stays, so arrows are still easy to follow.
+const ANIMATED_EDGE_LIMIT = 400;
 
 interface FileNodeData extends Record<string, unknown> {
   kind?: "file" | "directory";
@@ -258,6 +263,7 @@ export default function GraphCanvas({
   setRepositoryUrl,
   onAnalyze,
   analyzing,
+  arrangingMap = false,
 }: GraphCanvasProps) {
   const [selectedNode, setSelectedNode] = useState<Node | null>(null);
   const [fileAnalysis, setFileAnalysis] = useState<FileAnalysisResponse | null>(
@@ -612,6 +618,21 @@ export default function GraphCanvas({
     return result;
   }, [search, visibleNodes]);
 
+  const searchMatches = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return [];
+
+    return visibleNodes.filter((node) => {
+      const data = node.data as FileNodeData;
+      const label = String(data?.label ?? "");
+
+      return (
+        label.toLowerCase().includes(query) ||
+        node.id.toLowerCase().includes(query)
+      );
+    });
+  }, [search, visibleNodes]);
+
   // Relationships
 
   const dependencyIds = useMemo(
@@ -621,6 +642,11 @@ export default function GraphCanvas({
 
   const dependentIds = useMemo(
     () => new Set(fileAnalysis?.dependents.direct ?? []),
+    [fileAnalysis],
+  );
+
+  const impactIds = useMemo(
+    () => new Set(fileAnalysis?.impact.affectedFiles ?? []),
     [fileAnalysis],
   );
 
@@ -775,8 +801,7 @@ export default function GraphCanvas({
         const isCycleNode = selectedCycleNodeIds.has(node.id);
         const isDependency = dependencyIds.has(node.id);
         const isDependent = dependentIds.has(node.id);
-        const isImpact =
-          fileAnalysis?.impact.affectedFiles.includes(node.id) === true;
+        const isImpact = impactIds.has(node.id);
 
         const hasSearch = search.trim().length > 0;
         const hasCycle = selectedCycle !== null;
@@ -832,6 +857,7 @@ export default function GraphCanvas({
       selectedCycleNodeIds,
       dependencyIds,
       dependentIds,
+      impactIds,
     ],
   );
 
@@ -843,6 +869,8 @@ export default function GraphCanvas({
 
   // Display edges
 
+  const animateEdges = routedEdges.length <= ANIMATED_EDGE_LIMIT;
+
   const displayEdges = useMemo(
     () =>
       routedEdges.map((edge) => {
@@ -853,7 +881,7 @@ export default function GraphCanvas({
 
           return {
             ...edge,
-            animated: true,
+            animated: animateEdges,
             style: {
               ...edge.style,
               stroke: isCycleEdge ? "#ffffff" : "#27272a",
@@ -870,7 +898,7 @@ export default function GraphCanvas({
         if (!selectedNode || !fileAnalysis) {
           return {
             ...edge,
-            animated: true,
+            animated: animateEdges,
             style: {
               ...edge.style,
               stroke: "#52525b",
@@ -894,7 +922,7 @@ export default function GraphCanvas({
         if (isDependency || isDependent) {
           return {
             ...edge,
-            animated: true,
+            animated: animateEdges,
             style: {
               ...edge.style,
               stroke: isDependency ? "#ffffff" : "#d4d4d8",
@@ -911,7 +939,7 @@ export default function GraphCanvas({
 
         return {
           ...edge,
-          animated: true,
+          animated: animateEdges,
           style: {
             ...edge.style,
             stroke: "#27272a",
@@ -923,6 +951,7 @@ export default function GraphCanvas({
         };
       }),
     [
+      animateEdges,
       routedEdges,
       selectedCycle,
       selectedCycleNodeIds,
@@ -1447,31 +1476,12 @@ export default function GraphCanvas({
                     rounded-xl border border-zinc-800 bg-[#111114] shadow-2xl
                   "
                 >
-                  {visibleNodes.filter((node) => {
-                    const data = node.data as FileNodeData;
-                    const query = search.trim().toLowerCase();
-                    const label = String(data?.label ?? "");
-
-                    return (
-                      label.toLowerCase().includes(query) ||
-                      node.id.toLowerCase().includes(query)
-                    );
-                  }).length === 0 ? (
+                  {searchMatches.length === 0 ? (
                     <div className="px-3 py-4 text-xs text-zinc-600">
                       No matches found
                     </div>
                   ) : (
-                    visibleNodes
-                      .filter((node) => {
-                        const data = node.data as FileNodeData;
-                        const query = search.trim().toLowerCase();
-                        const label = String(data?.label ?? "");
-
-                        return (
-                          label.toLowerCase().includes(query) ||
-                          node.id.toLowerCase().includes(query)
-                        );
-                      })
+                    searchMatches
                       .slice(0, 8)
                       .map((node) => {
                         const data = node.data as FileNodeData;
@@ -1584,10 +1594,14 @@ export default function GraphCanvas({
               <span className="h-2 w-2 animate-pulse rounded-full bg-zinc-200 shadow-[0_0_12px_rgba(255,255,255,0.35)]" />
               <div>
                 <div className="font-medium text-zinc-200">
-                  Building your code map...
+                  {arrangingMap
+                    ? "Arranging your code map..."
+                    : "Building your code map..."}
                 </div>
                 <div className="mt-0.5 text-[10px] text-zinc-500">
-                  Downloading the project and reading how files connect.
+                  {arrangingMap
+                    ? "Placing the boxes and drawing the arrows. Big projects can take a moment."
+                    : "Downloading the project and reading how files connect."}
                 </div>
               </div>
             </div>

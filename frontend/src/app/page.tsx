@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ReactFlowProvider, type Edge, type Node } from "@xyflow/react";
 
 import GraphCanvas from "../components/GraphCanvas";
@@ -17,7 +17,9 @@ export default function Home() {
   const [stats, setStats] = useState<AnalyzeResponse["stats"] | null>(null);
 
   const [loading, setLoading] = useState(false);
+  const [arrangingMap, setArrangingMap] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const analysisRunRef = useRef(0);
 
   const handleAnalyze = async () => {
     const url = repositoryUrl.trim();
@@ -27,8 +29,11 @@ export default function Home() {
       return;
     }
 
+    const runId = ++analysisRunRef.current;
+
     try {
       setLoading(true);
+      setArrangingMap(false);
       setError(null);
 
       setNodes([]);
@@ -39,7 +44,22 @@ export default function Home() {
 
       const graphViewModel = await analyzeRepository(url);
 
+      // Let the layout status paint before the layout work begins.
+      setArrangingMap(true);
+      await new Promise<void>((resolve) => {
+        if (
+          typeof window === "undefined" ||
+          typeof window.requestAnimationFrame !== "function"
+        ) {
+          resolve();
+          return;
+        }
+        window.requestAnimationFrame(() => resolve());
+      });
+
       const graph = await createReactFlowGraph(graphViewModel);
+
+      if (analysisRunRef.current !== runId) return;
 
       setNodes(graph.nodes);
       setEdges(graph.edges);
@@ -47,9 +67,13 @@ export default function Home() {
       setCycles(graphViewModel.cycles);
       setStats(graphViewModel.stats);
     } catch (error) {
+      if (analysisRunRef.current !== runId) return;
       setError(error instanceof Error ? error.message : "Failed to analyze repository");
     } finally {
-      setLoading(false);
+      if (analysisRunRef.current === runId) {
+        setArrangingMap(false);
+        setLoading(false);
+      }
     }
   };
 
@@ -76,6 +100,7 @@ export default function Home() {
           setRepositoryUrl={setRepositoryUrl}
           onAnalyze={handleAnalyze}
           analyzing={loading}
+          arrangingMap={arrangingMap}
         />
       </ReactFlowProvider>
     </main>

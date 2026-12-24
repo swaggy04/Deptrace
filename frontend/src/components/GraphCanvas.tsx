@@ -1169,20 +1169,34 @@ export default function GraphCanvas({
     <div className="relative h-full w-full overflow-hidden bg-[#09090b]">
       {nodes.length === 0 && !analyzing && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-6">
-          <div className="max-w-md text-center">
+          <div className="max-w-lg text-center">
             <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-zinc-800 bg-[#111114] text-lg font-semibold text-zinc-300 shadow-2xl">
               D
             </div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-zinc-600">
-              Repository intelligence
+              Simple code map
             </p>
             <h1 className="mt-3 text-2xl font-semibold tracking-tight text-zinc-200">
-              See how your codebase connects.
+              Understand a project at a glance.
             </h1>
             <p className="mt-3 text-sm leading-6 text-zinc-500">
-              Enter a public GitHub repository above to explore files,
-              dependencies, circular groups, and change impact.
+              Paste a public GitHub project link above. We’ll show each file as a box
+              and draw arrows to show which files use other files.
             </p>
+            <div className="mt-5 grid gap-2 text-left text-xs text-zinc-400 sm:grid-cols-3">
+              <div className="rounded-xl border border-zinc-800 bg-[#111114]/80 px-3 py-2">
+                <div className="font-medium text-zinc-200">1. Add a link</div>
+                <div className="mt-1 text-[11px] text-zinc-500">Use any public GitHub repository.</div>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-[#111114]/80 px-3 py-2">
+                <div className="font-medium text-zinc-200">2. See the map</div>
+                <div className="mt-1 text-[11px] text-zinc-500">Boxes are files. Arrows mean “uses”.</div>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-[#111114]/80 px-3 py-2">
+                <div className="font-medium text-zinc-200">3. Click a file</div>
+                <div className="mt-1 text-[11px] text-zinc-500">See what it uses and what uses it.</div>
+              </div>
+            </div>
             <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900/60 px-3 py-1 text-xs text-zinc-400">
               <span className="h-1.5 w-1.5 rounded-full bg-zinc-500" />
               Supports repositories up to 300 source files
@@ -1267,8 +1281,8 @@ export default function GraphCanvas({
                 onKeyDown={handleSearchKeyDown}
                 placeholder={
                   graphViewMode === "directories"
-                    ? "Search directories... (/)"
-                    : "Search files... (/)"
+                    ? "Find a folder... (/)"
+                    : "Find a file... (/)"
                 }
                 className="
                   h-9 min-w-0 flex-1 bg-transparent text-xs text-zinc-200
@@ -1294,7 +1308,7 @@ export default function GraphCanvas({
                     );
                   }).length === 0 ? (
                     <div className="px-3 py-4 text-xs text-zinc-600">
-                      No files found
+                      No matches found
                     </div>
                   ) : (
                     visibleNodes
@@ -1407,8 +1421,8 @@ export default function GraphCanvas({
 
             {nodes.length > 0 && !analyzing && (
               <div className="hidden items-center gap-1.5 px-2 text-[10px] text-zinc-500 lg:flex">
-                <span className="h-1.5 w-1.5 rounded-full bg-zinc-300" />
-                <span>{stats?.totalFiles ?? nodes.length} files analyzed</span>
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span>{stats?.totalFiles ?? nodes.length} files mapped</span>
               </div>
             )}
           </div>
@@ -1420,10 +1434,10 @@ export default function GraphCanvas({
               <span className="h-2 w-2 animate-pulse rounded-full bg-zinc-200 shadow-[0_0_12px_rgba(255,255,255,0.35)]" />
               <div>
                 <div className="font-medium text-zinc-200">
-                  Building dependency graph
+                  Building your code map...
                 </div>
                 <div className="mt-0.5 text-[10px] text-zinc-500">
-                  Cloning, parsing, and resolving repository files
+                  Downloading the project and reading how files connect.
                 </div>
               </div>
             </div>
@@ -1441,10 +1455,10 @@ export default function GraphCanvas({
                 </span>
                 <div>
                   <div className="text-xs font-medium text-zinc-200">
-                    No circular dependencies found
+                    No loop problems found
                   </div>
                   <div className="mt-0.5 text-[10px] text-zinc-500">
-                    The analyzed graph contains no dependency cycles.
+                    No files are stuck depending on each other in a circle.
                   </div>
                 </div>
                 <button
@@ -1462,9 +1476,9 @@ export default function GraphCanvas({
         {/* Stats */}
         {nodes.length > 0 && (
           <Panel position="top-left" style={{ marginTop: "76px" }}>
-            <div className="w-[292px] max-w-[calc(100vw-32px)] space-y-2">
+            <div className="w-[304px] max-w-[calc(100vw-32px)] space-y-2">
               <div className="px-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
-                Analysis overview
+                Project summary
               </div>
 
               <div
@@ -1475,17 +1489,17 @@ export default function GraphCanvas({
                 "
               >
                 <Stat label="Files" value={stats?.totalFiles ?? nodes.length} />
-                <Stat label="Connected" value={connectedCount} />
-                <Stat label="Isolated" value={isolatedCount} />
-                <Stat label="Cycles" value={cycles.length} />
+                <Stat label="Linked" value={connectedCount} />
+                <Stat label="Alone" value={isolatedCount} />
+                <Stat label="Loops" value={cycles.length} />
               </div>
 
               {stats && (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-zinc-800/80 bg-[#111114]/80 px-3 py-2 text-[10px] text-zinc-500 shadow-lg backdrop-blur-xl">
                   <span className="h-1.5 w-1.5 rounded-full bg-zinc-300 shadow-[0_0_8px_rgba(255,255,255,0.5)]" />
-                  <span>{stats.parsedFiles.toLocaleString()} parsed</span>
+                  <span>{stats.parsedFiles.toLocaleString()} files read</span>
                   <span className="text-zinc-700">·</span>
-                  <span>{stats.resolvedImports.toLocaleString()} imports</span>
+                  <span>{(stats.resolvedInternalImports ?? stats.resolvedImports).toLocaleString()} file links found</span>
                   {stats.failedFiles > 0 && (
                     <span className="text-zinc-300">
                       {stats.failedFiles.toLocaleString()} failed
@@ -1499,9 +1513,21 @@ export default function GraphCanvas({
                 </div>
               )}
 
+              <div className="rounded-xl border border-zinc-800/80 bg-[#111114]/90 p-3 shadow-lg backdrop-blur-xl">
+                <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">
+                  How to read this map
+                </div>
+                <div className="space-y-1.5 text-[10px] text-zinc-400">
+                  <div><span className="text-zinc-200">Box</span> = a file (or a folder in Overview).</div>
+                  <div><span className="text-zinc-200">Arrow</span> = one file uses/imports another.</div>
+                  <div><span className="text-zinc-200">Click a box</span> to see details on the right.</div>
+                  <div><span className="text-zinc-200">Loops</span> = files depending on each other in a circle.</div>
+                </div>
+              </div>
+
               <div className="rounded-xl border border-zinc-800/80 bg-[#111114]/90 p-2 shadow-lg backdrop-blur-xl">
                 <div className="mb-1.5 px-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">
-                  Graph view
+                  View
                 </div>
 
                 <div className="grid grid-cols-2 gap-1">
@@ -1553,7 +1579,7 @@ export default function GraphCanvas({
 
                 {focusedGroupId && (
                   <div className="mt-2 flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/60 px-2 py-1.5 text-[10px] text-zinc-500">
-                    <span className="truncate">Focused directory</span>
+                    <span className="truncate">Looking inside one folder</span>
                     <button
                       type="button"
                       className="ml-2 shrink-0 text-zinc-300 hover:text-white"
@@ -1578,44 +1604,44 @@ export default function GraphCanvas({
                         : "text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300"
                     }`}
                   >
-                    {focusSelection ? "Showing selection" : "Focus selection"}
+                    {focusSelection ? "Showing only selected file" : "Focus on selected file"}
                   </button>
                 )}
               </div>
 
               <div className="rounded-xl border border-zinc-800/80 bg-[#111114]/90 p-2 shadow-lg backdrop-blur-xl">
                 <div className="mb-1.5 px-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">
-                  Display
+                  Extra info
                 </div>
                 <div className="grid grid-cols-2 gap-1">
-                  <button type="button" onClick={() => setShowStatsPanel((v) => !v)} className="rounded-lg border border-zinc-800 bg-[#0c0c0f] px-2 py-1.5 text-[10px] text-zinc-400 hover:text-zinc-200">{showStatsPanel ? "Hide details" : "Show details"}</button>
-                  <button type="button" onClick={() => setShowUnresolvedPanel((v) => !v)} className="rounded-lg border border-zinc-800 bg-[#0c0c0f] px-2 py-1.5 text-[10px] text-zinc-400 hover:text-zinc-200">{showUnresolvedPanel ? "Hide unresolved" : "Unresolved imports"}</button>
+                  <button type="button" onClick={() => setShowStatsPanel((v) => !v)} className="rounded-lg border border-zinc-800 bg-[#0c0c0f] px-2 py-1.5 text-[10px] text-zinc-400 hover:text-zinc-200">{showStatsPanel ? "Hide details" : "Project details"}</button>
+                  <button type="button" onClick={() => setShowUnresolvedPanel((v) => !v)} className="rounded-lg border border-zinc-800 bg-[#0c0c0f] px-2 py-1.5 text-[10px] text-zinc-400 hover:text-zinc-200">{showUnresolvedPanel ? "Hide unclear links" : "Unclear links"}</button>
                 </div>
               </div>
 
               {showStatsPanel && stats && (
                 <div className="rounded-xl border border-zinc-800/80 bg-[#111114]/90 p-3 shadow-lg backdrop-blur-xl text-[10px] text-zinc-500">
-                  <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">Analysis details</div>
+                  <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">Project details</div>
                   <div className="space-y-1.5">
-                    <div><span className="text-zinc-600">Repository:</span> <span className="break-all text-zinc-300">{stats.repositoryUrl ?? repositoryUrl}</span></div>
-                    <div><span className="text-zinc-600">Commit:</span> <span className="break-all text-zinc-300">{stats.commitSha ?? "Unavailable"}</span></div>
-                    <div><span className="text-zinc-600">Analyzed:</span> <span className="text-zinc-300">{stats.analyzedAt ? new Date(stats.analyzedAt).toLocaleString() : "Unavailable"}</span></div>
-                    <div><span className="text-zinc-600">Parsed/failed:</span> <span className="text-zinc-300">{stats.parsedFiles}/{stats.totalFiles} parsed, {stats.failedFiles} failed</span></div>
-                    <div><span className="text-zinc-600">Imports:</span> <span className="text-zinc-300">{stats.resolvedInternalImports ?? stats.resolvedImports} internal, {stats.externalImports ?? 0} external, {stats.unresolvedImports} unresolved</span></div>
-                    <div><span className="text-zinc-600">Limits:</span> <span className="text-zinc-300">max {stats.maxSourceFiles ?? 300} files, timeout {Math.round((stats.analysisTimeoutMs ?? 300000) / 1000)}s</span></div>
+                    <div><span className="text-zinc-600">Project link:</span> <span className="break-all text-zinc-300">{stats.repositoryUrl ?? repositoryUrl}</span></div>
+                    <div><span className="text-zinc-600">Version (commit):</span> <span className="break-all text-zinc-300">{stats.commitSha ?? "Not available"}</span></div>
+                    <div><span className="text-zinc-600">Scanned on:</span> <span className="text-zinc-300">{stats.analyzedAt ? new Date(stats.analyzedAt).toLocaleString() : "Not available"}</span></div>
+                    <div><span className="text-zinc-600">Files read:</span> <span className="text-zinc-300">{stats.parsedFiles}/{stats.totalFiles} read, {stats.failedFiles} could not be read</span></div>
+                    <div><span className="text-zinc-600">Connections found:</span> <span className="text-zinc-300">{stats.resolvedInternalImports ?? stats.resolvedImports} inside project, {stats.externalImports ?? 0} outside packages, {stats.unresolvedImports} unclear</span></div>
+                    <div><span className="text-zinc-600">Safety limits:</span> <span className="text-zinc-300">up to {stats.maxSourceFiles ?? 300} files, {Math.round((stats.analysisTimeoutMs ?? 300000) / 1000)}s scan limit</span></div>
                   </div>
-                  <div className="mt-2 text-zinc-600">Shortcuts: <span className="text-zinc-400">/</span> search, <span className="text-zinc-400">Esc</span> clear.</div>
+                  <div className="mt-2 text-zinc-600">Tips: press <span className="text-zinc-400">/</span> to search, <span className="text-zinc-400">Esc</span> to clear.</div>
                 </div>
               )}
 
               {showUnresolvedPanel && (
                 <div className="rounded-xl border border-zinc-800/80 bg-[#111114]/90 p-3 shadow-lg backdrop-blur-xl">
                   <div className="mb-2 flex items-center justify-between gap-2">
-                    <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">Unresolved imports</div>
+                    <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">Unclear links</div>
                     <span className="text-[10px] text-zinc-500">{unresolvedSpecs.length}</span>
                   </div>
                   {unresolvedSpecs.length === 0 ? (
-                    <div className="text-[10px] text-zinc-600">No unresolved relative imports.</div>
+                    <div className="text-[10px] text-zinc-600">No unclear file links found.</div>
                   ) : (
                     <div className="max-h-28 space-y-1 overflow-y-auto pr-1 grapix-inspector-scroll">
                       {unresolvedSpecs.slice(0, 50).map((specifier) => (
@@ -1623,7 +1649,7 @@ export default function GraphCanvas({
                       ))}
                     </div>
                   )}
-                  <div className="mt-2 text-[10px] text-zinc-600">External packages and built-ins are intentionally not graph nodes.</div>
+                  <div className="mt-2 text-[10px] text-zinc-600">These are imports we couldn’t confidently map to a file. Outside packages are not shown as map boxes.</div>
                 </div>
               )}
 
@@ -1631,7 +1657,7 @@ export default function GraphCanvas({
                 <div className="rounded-xl border border-zinc-700/70 bg-[#151517]/95 p-2 shadow-lg backdrop-blur-xl">
                   <div className="mb-1.5 flex items-center justify-between px-1">
                     <span className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-300">
-                      Circular dependencies
+                      Loops (circular links)
                     </span>
                     {selectedCycle && (
                       <span className="text-[9px] text-zinc-200">
@@ -1655,7 +1681,7 @@ export default function GraphCanvas({
                     className="h-8 w-full rounded-lg border border-zinc-700 bg-[#0c0c0f] px-2 text-[10px] text-zinc-300 outline-none transition focus:border-zinc-300/70"
                     aria-label="Select circular dependency group"
                   >
-                    <option value="">Select a cycle...</option>
+                    <option value="">Choose a loop...</option>
                     {cycles.map((cycle, index) => (
                       <option
                         key={`${index}-${cycle[0] ?? "cycle"}`}

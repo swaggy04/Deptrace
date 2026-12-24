@@ -95,6 +95,9 @@ export default function FileInspector({
                 </span>
               )}
             </div>
+            <div className="mt-1 text-[10px] text-zinc-500">
+              Plain-English view of what this file uses and what uses it.
+            </div>
 
             <div className="mt-2 flex min-w-0 items-start gap-3">
               <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950/80 text-[10px] font-semibold tracking-wide text-zinc-300">
@@ -144,7 +147,7 @@ export default function FileInspector({
 
         <div className="mt-3 rounded-xl border border-zinc-800/80 bg-zinc-950/40 px-2.5 py-2">
           <div className="mb-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">
-            Path
+            Where this file lives
           </div>
           <div className="flex flex-wrap items-center gap-1 text-[10px] text-zinc-500">
             {filePath.split("/").map((segment, index, segments) => {
@@ -164,7 +167,7 @@ export default function FileInspector({
         {siblings.length > 0 && (
           <details className="mt-2 rounded-xl border border-zinc-800/70 bg-zinc-950/30">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-500 transition hover:text-zinc-300">
-              <span>Neighbor files</span>
+              <span>Other files in this folder</span>
               <span className="tabular-nums normal-case tracking-normal text-zinc-600">{siblings.length}</span>
             </summary>
             <div className="border-t border-zinc-800/70 px-2 py-2">
@@ -192,10 +195,10 @@ export default function FileInspector({
             <div className="h-4 w-4 animate-spin rounded-full border-2 border-zinc-700 border-t-zinc-200" />
             <div>
               <div className="text-xs font-medium text-zinc-300">
-                Analyzing dependency relationships...
+                Reading how this file connects...
               </div>
               <div className="mt-0.5 text-[10px] text-zinc-600">
-                Resolving direct, transitive, and impact links
+                Checking what it uses, what uses it, and what it can affect
               </div>
             </div>
           </div>
@@ -216,9 +219,9 @@ export default function FileInspector({
       {fileAnalysis && !loading && !error && (
         <>
           <div className="grid grid-cols-3 gap-2 border-b border-zinc-800/80 px-4 py-3.5">
-            <InspectorMetric label="Depends on" value={fileAnalysis.dependencies.direct.length} hint={`${fileAnalysis.dependencies.transitive.length} transitive`} />
-            <InspectorMetric label="Used by" value={fileAnalysis.dependents.direct.length} hint={`${fileAnalysis.dependents.transitive.length} transitive`} />
-            <InspectorMetric label="Impact" value={fileAnalysis.impact.affectedFiles.length} hint="affected files" accent />
+            <InspectorMetric label="Uses" value={fileAnalysis.dependencies.direct.length} hint={`${fileAnalysis.dependencies.transitive.length} indirect`} />
+            <InspectorMetric label="Used by" value={fileAnalysis.dependents.direct.length} hint={`${fileAnalysis.dependents.transitive.length} indirect`} />
+            <InspectorMetric label="Can affect" value={fileAnalysis.impact.affectedFiles.length} hint="files" accent />
           </div>
 
           <div className="border-b border-zinc-800/80 px-4 py-3">
@@ -227,7 +230,7 @@ export default function FileInspector({
                 type="text"
                 value={filter}
                 onChange={(event) => setFilter(event.target.value)}
-                placeholder="Filter related files..."
+                placeholder="Find a related file..."
                 aria-label="Filter related files"
                 className="h-8 min-w-0 flex-1 rounded-lg border border-zinc-800 bg-[#0c0c0f] px-2.5 text-[10px] text-zinc-200 outline-none placeholder:text-zinc-600 focus:border-zinc-600"
               />
@@ -238,8 +241,8 @@ export default function FileInspector({
                 className="h-8 rounded-lg border border-zinc-800 bg-[#0c0c0f] px-2 text-[10px] text-zinc-300 outline-none focus:border-zinc-600"
               >
                 <option value="path">Path</option>
-                <option value="name">Name</option>
-                <option value="directory">Directory</option>
+                <option value="name">File name</option>
+                <option value="directory">Folder</option>
               </select>
             </div>
             {filter.trim() && (
@@ -250,13 +253,13 @@ export default function FileInspector({
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto grapix-inspector-scroll">
-            <AnalysisSection title="Dependencies" description="Files this module imports" direct={visible.dependenciesDirect} transitive={visible.dependenciesTransitive} onFileClick={onFileClick} totalDirect={fileAnalysis.dependencies.direct.length} totalTransitive={fileAnalysis.dependencies.transitive.length} />
-            <AnalysisSection title="Dependents" description="Files that import this module" direct={visible.dependentsDirect} transitive={visible.dependentsTransitive} onFileClick={onFileClick} totalDirect={fileAnalysis.dependents.direct.length} totalTransitive={fileAnalysis.dependents.transitive.length} />
+            <AnalysisSection title="Dependencies" description="Files this file uses directly" direct={visible.dependenciesDirect} transitive={visible.dependenciesTransitive} directLabel="Directly uses" transitiveLabel="Also uses (indirectly)" emptyDirectText="No dependencies" emptyTransitiveText="No indirect dependencies" onFileClick={onFileClick} totalDirect={fileAnalysis.dependencies.direct.length} totalTransitive={fileAnalysis.dependencies.transitive.length} />
+            <AnalysisSection title="Dependents" description="Files that use this file" direct={visible.dependentsDirect} transitive={visible.dependentsTransitive} directLabel="Directly used by" transitiveLabel="Also affected (indirectly)" emptyDirectText="No dependents" emptyTransitiveText="No indirect dependents" onFileClick={onFileClick} totalDirect={fileAnalysis.dependents.direct.length} totalTransitive={fileAnalysis.dependents.transitive.length} />
             <section className="px-4 py-4">
               <div className="mb-3 flex items-start justify-between gap-3">
                 <div>
                   <div className="text-xs font-semibold text-zinc-200">Impact</div>
-                  <div className="mt-0.5 text-[10px] text-zinc-600">Files affected by this module</div>
+                  <div className="mt-0.5 text-[10px] text-zinc-600">If you change this file, these files may be affected</div>
                 </div>
                 <span className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-[10px] font-medium tabular-nums text-zinc-400">
                   {visible.impact.length}{visible.impact.length !== fileAnalysis.impact.affectedFiles.length ? ` / ${fileAnalysis.impact.affectedFiles.length}` : ""}
@@ -292,6 +295,10 @@ function AnalysisSection({
   onFileClick,
   totalDirect,
   totalTransitive,
+  directLabel = "Direct",
+  transitiveLabel = "Indirect",
+  emptyDirectText,
+  emptyTransitiveText,
 }: {
   title: string;
   description: string;
@@ -300,6 +307,10 @@ function AnalysisSection({
   onFileClick: (filePath: string) => void;
   totalDirect: number;
   totalTransitive: number;
+  directLabel?: string;
+  transitiveLabel?: string;
+  emptyDirectText?: string;
+  emptyTransitiveText?: string;
 }) {
   const total = new Set([...direct, ...transitive]).size;
 
@@ -318,22 +329,30 @@ function AnalysisSection({
       <div className="space-y-3">
         <div>
           <div className="mb-1.5 flex items-center justify-between">
-            <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">Direct</div>
+            <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">{directLabel}</div>
             <span className="text-[10px] tabular-nums text-zinc-700">{direct.length}{direct.length !== totalDirect ? ` / ${totalDirect}` : ""}</span>
           </div>
-          {totalDirect === 0 ? <EmptyText text="None" /> : direct.length === 0 ? <EmptyText text="No files match the current filter." /> : <FileList files={direct} onFileClick={onFileClick} />}
+          {totalDirect === 0
+            ? <EmptyText text={emptyDirectText ?? "None"} />
+            : direct.length === 0
+              ? <EmptyText text="No files match the current filter." />
+              : <FileList files={direct} onFileClick={onFileClick} />}
         </div>
 
         <details className="group rounded-xl border border-zinc-800/70 bg-zinc-950/30">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-500 transition hover:text-zinc-300">
-            <span>Transitive</span>
+            <span>{transitiveLabel}</span>
             <span className="flex items-center gap-2 normal-case tracking-normal text-zinc-600">
               <span className="tabular-nums">{transitive.length}{transitive.length !== totalTransitive ? ` / ${totalTransitive}` : ""}</span>
               <span aria-hidden="true" className="text-xs leading-none transition-transform duration-150 group-open:rotate-180">v</span>
             </span>
           </summary>
           <div className="border-t border-zinc-800/70 px-3 py-3">
-            {totalTransitive === 0 ? <EmptyText text="None" /> : transitive.length === 0 ? <EmptyText text="No files match the current filter." /> : <FileList files={transitive} onFileClick={onFileClick} />}
+            {totalTransitive === 0
+              ? <EmptyText text={emptyTransitiveText ?? "None"} />
+              : transitive.length === 0
+                ? <EmptyText text="No files match the current filter." />
+                : <FileList files={transitive} onFileClick={onFileClick} />}
           </div>
         </details>
       </div>

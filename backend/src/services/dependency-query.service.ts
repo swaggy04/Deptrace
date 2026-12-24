@@ -24,7 +24,10 @@ export function getTransitiveDependencies(
     return [];
   }
 
-  const visited = new Set<string>();
+  // Mark the origin as visited so cyclic paths cannot report the file as its
+  // own transitive dependency.
+  const visited = new Set<string>([file]);
+  const reachable = new Set<string>();
   const queue = [file];
 
   while (queue.length > 0) {
@@ -42,11 +45,12 @@ export function getTransitiveDependencies(
       }
 
       visited.add(dependency);
+      reachable.add(dependency);
       queue.push(dependency);
     }
   }
 
-  return Array.from(visited);
+  return Array.from(reachable);
 }
 
 export function getTransitiveDependents(graph: Graph, file: string): string[] {
@@ -54,7 +58,10 @@ export function getTransitiveDependents(graph: Graph, file: string): string[] {
     return [];
   }
 
-  const visited = new Set<string>();
+  // Mark the origin as visited so cyclic paths cannot report the file as its
+  // own transitive dependent or affect itself in blast-radius analysis.
+  const visited = new Set<string>([file]);
+  const reachable = new Set<string>();
   const queue = [file];
 
   while (queue.length > 0) {
@@ -72,9 +79,10 @@ export function getTransitiveDependents(graph: Graph, file: string): string[] {
       }
 
       visited.add(dependent);
+      reachable.add(dependent);
       queue.push(dependent);
     }
   }
 
-  return Array.from(visited);
+  return Array.from(reachable);
 }

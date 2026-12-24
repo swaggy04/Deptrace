@@ -12,6 +12,18 @@ import {
 
 const execFileAsync = promisify(execFile);
 
+export function isCloneTimeoutError(error: unknown): boolean {
+  const executionError = error as
+    | (NodeJS.ErrnoException & { killed?: boolean })
+    | null
+    | undefined;
+
+  return (
+    executionError?.code === "ETIMEDOUT" ||
+    executionError?.killed === true
+  );
+}
+
 export async function cloneRepository(
   url: string,
   signal?: AbortSignal,
@@ -60,7 +72,7 @@ export async function cloneRepository(
       throw error;
     }
 
-    if ((error as NodeJS.ErrnoException).code === "ETIMEDOUT") {
+    if (isCloneTimeoutError(error)) {
       throw new ApplicationError(
         "CLONE_TIMEOUT",
         408,
@@ -98,6 +110,26 @@ async function getDirectorySize(directoryPath: string, signal?: AbortSignal): Pr
   }
 
   return total;
+}
+
+export async function getRepositoryHeadCommit(
+  repositoryPath: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  try {
+    throwIfAborted(signal);
+    const { stdout } = await execFileAsync(
+      "git",
+      ["-C", repositoryPath, "rev-parse", "HEAD"],
+      { timeout: 10_000, signal },
+    );
+
+    const commit = stdout.trim();
+    return commit.length > 0 ? commit : null;
+  } catch {
+    // Commit metadata is helpful but non-critical for analysis.
+    return null;
+  }
 }
 
 export async function cleanupRepository(repositoryPath: string): Promise<void> {

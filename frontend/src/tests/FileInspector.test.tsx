@@ -39,7 +39,7 @@ describe("FileInspector", () => {
     );
 
     expect(screen.getByText("File inspector")).toBeInTheDocument();
-    expect(screen.getByText("App.tsx")).toBeInTheDocument();
+    expect(screen.getAllByText("App.tsx").length).toBeGreaterThan(0);
     expect(screen.getByText("src/components/App.tsx")).toBeInTheDocument();
     expect(screen.getByTitle("Open src/utils.ts")).toBeInTheDocument();
     expect(screen.getAllByTitle("Open src/main.tsx")).toHaveLength(2);

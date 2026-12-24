@@ -34,8 +34,14 @@ interface GraphStats {
   packageImports: number;
   builtinImports: number;
   unresolvedImportSpecifiers?: string[];
+  unresolvedRelativeImportSpecifiers?: string[];
   repositoryUrl?: string;
   analysisId?: string;
+  analyzedAt?: string;
+  commitSha?: string | null;
+  maxSourceFiles?: number;
+  maxSourceSizeBytes?: number;
+  analysisTimeoutMs?: number;
 }
 
 interface GraphCanvasProps {
@@ -72,6 +78,30 @@ const nodeTypes = {
 };
 
 const DIRECTORY_OVERVIEW_THRESHOLD = 60;
+
+function readUrlState() {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  return {
+    file: params.get("file"),
+    cycle: params.get("cycle"),
+    view: params.get("view"),
+    search: params.get("q"),
+    showIsolated: params.get("isolated"),
+  };
+}
+
+function writeUrlState(next: Record<string, string | null>) {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  for (const [key, value] of Object.entries(next)) {
+    if (!value) url.searchParams.delete(key);
+    else url.searchParams.set(key, value);
+  }
+  window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+
 
 function getDirectoryGroup(filePath: string) {
   const parts = filePath.replace(/\\/g, "/").split("/").filter(Boolean);
@@ -169,6 +199,11 @@ export default function GraphCanvas({
     "files" | "directories" | null
   >(null);
   const [focusedGroupId, setFocusedGroupId] = useState<string | null>(null);
+  const [showUnresolvedPanel, setShowUnresolvedPanel] = useState(false);
+  const [showStatsPanel, setShowStatsPanel] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const initialUrlStateApplied = useRef(false);
+  const displayedNodeIdsRef = useRef<string[]>([]);
 
   const fileRequestController = useRef<AbortController | null>(null);
 
@@ -215,6 +250,12 @@ export default function GraphCanvas({
   );
 
   const connectedCount = nodes.length - isolatedCount;
+
+  // When every file is isolated (no internal imports at all), the default
+  // "Connected" view would otherwise render an empty canvas. Fall back to
+  // showing all files so the repository is still inspectable.
+  const hasNoConnectedNodes = nodes.length > 0 && connectedCount === 0;
+  const effectiveShowIsolated = showIsolated || hasNoConnectedNodes;
 
   const directoryGroups = useMemo(() => {
     const groups = new Map<string, string[]>();
@@ -306,7 +347,7 @@ export default function GraphCanvas({
       return positionedDirectoryNodes;
     }
 
-    if (showIsolated) {
+    if (effectiveShowIsolated) {
       return nodes;
     }
 
@@ -314,7 +355,12 @@ export default function GraphCanvas({
       const data = node.data as FileNodeData | undefined;
       return data?.isolated !== true;
     });
-  }, [graphViewMode, nodes, positionedDirectoryNodes, showIsolated]);
+  }, [
+    effectiveShowIsolated,
+    graphViewMode,
+    nodes,
+    positionedDirectoryNodes,
+  ]);
 
   const visibleNodeIds = useMemo(
     () => new Set(visibleNodes.map((node) => node.id)),
@@ -326,7 +372,7 @@ export default function GraphCanvas({
       return directoryEdges;
     }
 
-    if (showIsolated) {
+    if (effectiveShowIsolated) {
       return edges;
     }
 
@@ -334,7 +380,13 @@ export default function GraphCanvas({
       (edge) =>
         visibleNodeIds.has(edge.source) && visibleNodeIds.has(edge.target),
     );
-  }, [directoryEdges, edges, graphViewMode, showIsolated, visibleNodeIds]);
+  }, [
+    directoryEdges,
+    edges,
+    effectiveShowIsolated,
+    graphViewMode,
+    visibleNodeIds,
+  ]);
 
   // Search
 
@@ -537,6 +589,12 @@ export default function GraphCanvas({
     ],
   );
 
+  useEffect(() => {
+    displayedNodeIdsRef.current = displayNodes
+      .filter((node) => (node.data as FileNodeData | undefined)?.kind !== "directory")
+      .map((node) => node.id);
+  }, [displayNodes]);
+
   // Display edges
 
   const displayEdges = useMemo(
@@ -647,9 +705,9 @@ export default function GraphCanvas({
   }, [
     displayNodes.length,
     fitView,
+    effectiveShowIsolated,
     focusedGroupId,
     graphViewMode,
-    showIsolated,
   ]);
 
   // Select file
@@ -891,6 +949,97 @@ export default function GraphCanvas({
     return onAnalyze();
   }, [analyzing, onAnalyze]);
 
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      const isTypingTarget =
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        target?.isContentEditable;
+
+      if (event.key === "/" && !isTypingTarget) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+
+      if (event.key === "Escape") {
+        if (search.trim()) {
+          setSearch("");
+          return;
+        }
+        handlePaneClick();
+        return;
+      }
+
+      if (!isTypingTarget && (event.key === "ArrowRight" || event.key === "ArrowDown" || event.key === "ArrowLeft" || event.key === "ArrowUp")) {
+        const ids = displayedNodeIdsRef.current;
+        if (ids.length === 0) return;
+        event.preventDefault();
+        const currentIndex = selectedNode ? ids.indexOf(selectedNode.id) : -1;
+        const delta = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
+        const nextIndex = currentIndex < 0 ? 0 : (currentIndex + delta + ids.length) % ids.length;
+        const nextId = ids[nextIndex];
+        if (nextId) void selectFile(nextId);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [handlePaneClick, search, selectFile, selectedNode]);
+
+  useEffect(() => {
+    if (!analysisId) {
+      initialUrlStateApplied.current = false;
+      return;
+    }
+    if (initialUrlStateApplied.current || nodes.length === 0) return;
+
+    const state = readUrlState();
+    if (!state) return;
+
+    if (state.search) setSearch(state.search);
+    if (state.view === "files" || state.view === "directories") {
+      setGraphViewModeOverride(state.view);
+    }
+
+    if (state.showIsolated === "1") setShowIsolated(true);
+    if (state.showIsolated === "0") setShowIsolated(false);
+
+    if (state.cycle) {
+      const index = Number(state.cycle);
+      if (Number.isInteger(index) && index >= 0 && index < cycles.length) {
+        selectCycle(index);
+      }
+    } else if (state.file) {
+      const node = nodes.find((entry) => entry.id === state.file);
+      if (node) {
+        void selectFile(state.file);
+      }
+    }
+
+    initialUrlStateApplied.current = true;
+  }, [analysisId, cycles, nodes, selectCycle, selectFile]);
+
+  useEffect(() => {
+    if (!analysisId) return;
+    writeUrlState({
+      file: selectedNode?.id ?? null,
+      cycle: activeCycleIndex !== null ? String(activeCycleIndex) : null,
+      view: graphViewModeOverride,
+      q: search.trim() ? search : null,
+      isolated: showIsolated ? "1" : null,
+    });
+  }, [activeCycleIndex, analysisId, graphViewModeOverride, search, selectedNode?.id, showIsolated]);
+
+
+
+  const unresolvedSpecs = stats?.unresolvedRelativeImportSpecifiers?.length
+    ? stats.unresolvedRelativeImportSpecifiers
+    : stats?.unresolvedImportSpecifiers ?? [];
+
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#09090b]">
       {nodes.length === 0 && !analyzing && (
@@ -985,14 +1134,15 @@ export default function GraphCanvas({
               <span className="text-zinc-600">⌕</span>
 
               <input
+                ref={searchInputRef}
                 type="text"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 onKeyDown={handleSearchKeyDown}
                 placeholder={
                   graphViewMode === "directories"
-                    ? "Search directories..."
-                    : "Search files..."
+                    ? "Search directories... (/)"
+                    : "Search files... (/)"
                 }
                 className="
                   h-9 min-w-0 flex-1 bg-transparent text-xs text-zinc-200
@@ -1105,7 +1255,7 @@ export default function GraphCanvas({
                     void handleAnalyze();
                   }
                 }}
-                placeholder="github.com/owner/repository (max 300 files)"
+                placeholder="https://github.com/owner/repository (max 300 files)"
                 disabled={analyzing}
                 className="
                   h-9 min-w-0 flex-1 bg-transparent text-xs text-zinc-200
@@ -1261,13 +1411,13 @@ export default function GraphCanvas({
                 {graphViewMode === "files" && (
                   <div className="mt-1 grid grid-cols-2 gap-1 border-t border-zinc-800/70 pt-1">
                     <ViewButton
-                      active={!showIsolated}
+                      active={!effectiveShowIsolated}
                       onClick={() => setShowIsolated(false)}
                     >
                       Connected
                     </ViewButton>
                     <ViewButton
-                      active={showIsolated}
+                      active={effectiveShowIsolated}
                       onClick={() => setShowIsolated(true)}
                     >
                       All files
@@ -1306,6 +1456,50 @@ export default function GraphCanvas({
                   </button>
                 )}
               </div>
+
+              <div className="rounded-xl border border-zinc-800/80 bg-[#111114]/90 p-2 shadow-lg backdrop-blur-xl">
+                <div className="mb-1.5 px-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">
+                  Display
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <button type="button" onClick={() => setShowStatsPanel((v) => !v)} className="rounded-lg border border-zinc-800 bg-[#0c0c0f] px-2 py-1.5 text-[10px] text-zinc-400 hover:text-zinc-200">{showStatsPanel ? "Hide details" : "Show details"}</button>
+                  <button type="button" onClick={() => setShowUnresolvedPanel((v) => !v)} className="rounded-lg border border-zinc-800 bg-[#0c0c0f] px-2 py-1.5 text-[10px] text-zinc-400 hover:text-zinc-200">{showUnresolvedPanel ? "Hide unresolved" : "Unresolved imports"}</button>
+                </div>
+              </div>
+
+              {showStatsPanel && stats && (
+                <div className="rounded-xl border border-zinc-800/80 bg-[#111114]/90 p-3 shadow-lg backdrop-blur-xl text-[10px] text-zinc-500">
+                  <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">Analysis details</div>
+                  <div className="space-y-1.5">
+                    <div><span className="text-zinc-600">Repository:</span> <span className="break-all text-zinc-300">{stats.repositoryUrl ?? repositoryUrl}</span></div>
+                    <div><span className="text-zinc-600">Commit:</span> <span className="break-all text-zinc-300">{stats.commitSha ?? "Unavailable"}</span></div>
+                    <div><span className="text-zinc-600">Analyzed:</span> <span className="text-zinc-300">{stats.analyzedAt ? new Date(stats.analyzedAt).toLocaleString() : "Unavailable"}</span></div>
+                    <div><span className="text-zinc-600">Parsed/failed:</span> <span className="text-zinc-300">{stats.parsedFiles}/{stats.totalFiles} parsed, {stats.failedFiles} failed</span></div>
+                    <div><span className="text-zinc-600">Imports:</span> <span className="text-zinc-300">{stats.resolvedInternalImports ?? stats.resolvedImports} internal, {stats.externalImports ?? 0} external, {stats.unresolvedImports} unresolved</span></div>
+                    <div><span className="text-zinc-600">Limits:</span> <span className="text-zinc-300">max {stats.maxSourceFiles ?? 300} files, timeout {Math.round((stats.analysisTimeoutMs ?? 300000) / 1000)}s</span></div>
+                  </div>
+                  <div className="mt-2 text-zinc-600">Shortcuts: <span className="text-zinc-400">/</span> search, <span className="text-zinc-400">Esc</span> clear.</div>
+                </div>
+              )}
+
+              {showUnresolvedPanel && (
+                <div className="rounded-xl border border-zinc-800/80 bg-[#111114]/90 p-3 shadow-lg backdrop-blur-xl">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">Unresolved imports</div>
+                    <span className="text-[10px] text-zinc-500">{unresolvedSpecs.length}</span>
+                  </div>
+                  {unresolvedSpecs.length === 0 ? (
+                    <div className="text-[10px] text-zinc-600">No unresolved relative imports.</div>
+                  ) : (
+                    <div className="max-h-28 space-y-1 overflow-y-auto pr-1 grapix-inspector-scroll">
+                      {unresolvedSpecs.slice(0, 50).map((specifier) => (
+                        <div key={specifier} className="rounded-md border border-zinc-800/80 bg-[#0c0c0f] px-2 py-1.5 text-[10px] text-zinc-400 break-all">{specifier}</div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="mt-2 text-[10px] text-zinc-600">External packages and built-ins are intentionally not graph nodes.</div>
+                </div>
+              )}
 
               {cycles.length > 0 && (
                 <div className="rounded-xl border border-zinc-700/70 bg-[#151517]/95 p-2 shadow-lg backdrop-blur-xl">
@@ -1401,6 +1595,8 @@ export default function GraphCanvas({
               error={analysisError}
               onClose={handlePaneClick}
               onFileClick={selectFile}
+              repositoryUrl={stats?.repositoryUrl ?? repositoryUrl}
+              allFiles={nodes.map((node) => node.id)}
             />
           </Panel>
         )}

@@ -210,5 +210,107 @@ describe("GraphCanvas file selection", () => {
       screen.queryByTitle("Open src/old-only.ts"),
     ).not.toBeInTheDocument();
   });
+
+  it("shows isolated files when every file is isolated", () => {
+    const isolatedNodes: Node[] = [
+      {
+        id: "src/standalone.ts",
+        position: { x: 0, y: 0 },
+        data: { label: "src/standalone.ts", isolated: true },
+      },
+      {
+        id: "src/other.ts",
+        position: { x: 100, y: 0 },
+        data: { label: "src/other.ts", isolated: true },
+      },
+    ];
+
+    render(
+      <GraphCanvas
+        nodes={isolatedNodes}
+        edges={[] as Edge[]}
+        analysisId="analysis-isolated"
+        cycles={[]}
+        stats={null}
+        repositoryUrl="https://github.com/example/isolated"
+        setRepositoryUrl={vi.fn()}
+        onAnalyze={vi.fn().mockResolvedValue(undefined)}
+        analyzing={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "src/standalone.ts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "src/other.ts" })).toBeInTheDocument();
+  });
+
+  it("hides isolated files when connected files exist and toggles them back in", () => {
+    const mixedNodes: Node[] = [
+      {
+        id: "src/App.tsx",
+        position: { x: 0, y: 0 },
+        data: { label: "src/App.tsx", isolated: false },
+      },
+      {
+        id: "src/standalone.ts",
+        position: { x: 100, y: 0 },
+        data: { label: "src/standalone.ts", isolated: true },
+      },
+    ];
+
+    render(
+      <GraphCanvas
+        nodes={mixedNodes}
+        edges={[] as Edge[]}
+        analysisId="analysis-mixed"
+        cycles={[]}
+        stats={null}
+        repositoryUrl="https://github.com/example/mixed"
+        setRepositoryUrl={vi.fn()}
+        onAnalyze={vi.fn().mockResolvedValue(undefined)}
+        analyzing={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "src/App.tsx" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "src/standalone.ts" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "All files" }));
+    expect(screen.getByRole("button", { name: "src/standalone.ts" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Connected" }));
+    expect(screen.queryByRole("button", { name: "src/standalone.ts" })).not.toBeInTheDocument();
+  });
+
+  it("selects and focuses a circular dependency group", () => {
+    const cycleNodes: Node[] = [
+      { id: "src/App.tsx", position: { x: 0, y: 0 }, data: { label: "src/App.tsx" } },
+      { id: "src/utils.ts", position: { x: 100, y: 100 }, data: { label: "src/utils.ts" } },
+      { id: "src/other.ts", position: { x: 200, y: 200 }, data: { label: "src/other.ts" } },
+    ];
+
+    render(
+      <GraphCanvas
+        nodes={cycleNodes}
+        edges={[] as Edge[]}
+        analysisId="analysis-cycle"
+        cycles={[["src/App.tsx", "src/utils.ts"]]}
+        stats={null}
+        repositoryUrl="https://github.com/example/cycle"
+        setRepositoryUrl={vi.fn()}
+        onAnalyze={vi.fn().mockResolvedValue(undefined)}
+        analyzing={false}
+      />,
+    );
+
+    const selector = screen.getByLabelText("Select circular dependency group");
+    fireEvent.change(selector, { target: { value: "0" } });
+
+    expect(screen.getByRole("button", { name: "src/App.tsx" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "src/utils.ts" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "src/other.ts" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Showing cycle" }));
+    expect(screen.getByRole("button", { name: "src/other.ts" })).toBeInTheDocument();
+  });
 });
 

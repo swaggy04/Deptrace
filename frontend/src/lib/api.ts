@@ -27,6 +27,12 @@ export interface AnalyzeResponse {
     builtinImports: number;
     unresolvedImportSpecifiers: string[];
     unresolvedRelativeImportSpecifiers: string[];
+    repositoryUrl?: string;
+    analyzedAt?: string;
+    commitSha?: string | null;
+    maxSourceFiles?: number;
+    maxSourceSizeBytes?: number;
+    analysisTimeoutMs?: number;
   };
 }
 

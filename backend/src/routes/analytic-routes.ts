@@ -1,6 +1,10 @@
 import { Router } from "express";
 
-import { cloneRepository, cleanupRepository } from "../services/repository.service";
+import {
+  cloneRepository,
+  cleanupRepository,
+  getRepositoryHeadCommit,
+} from "../services/repository.service";
 import { discoverSourceFiles } from "../services/file-discovery.service";
 import { createDependencyGraph } from "../services/dependency-analyzer.service";
 import { createGraphViewModel } from "../services/graph-view-model.service";
@@ -82,27 +86,31 @@ router.post("/analyze", analysisRateLimit, async (req, res) => {
     // 1. Clone repository.
     repositoryPath = await cloneRepository(repositoryUrl, abortController.signal);
 
-    // 2. Discover source files.
+    // 2. Capture lightweight metadata before cleanup.
+    const commitSha = await getRepositoryHeadCommit(repositoryPath, abortController.signal);
+    const analyzedAt = new Date().toISOString();
+
+    // 3. Discover source files.
     const files = await discoverSourceFiles(repositoryPath, abortController.signal);
 
-    // 3. Build dependency graph.
+    // 4. Build dependency graph.
     const { graph, stats } = await createDependencyGraph(
       repositoryPath,
       files,
       abortController.signal,
     );
 
-    // 4. Detect circular dependencies.
+    // 5. Detect circular dependencies.
     throwIfAborted(abortController.signal);
     const cycles = detectCycles(graph);
 
-    // 5. Store the graph for subsequent file-inspector requests.
+    // 6. Store the graph for subsequent file-inspector requests.
     const analysisId = storeAnalysis(graph);
 
-    // 6. Convert the graph into an API-safe view model.
+    // 7. Convert the graph into an API-safe view model.
     const viewModel = createGraphViewModel(graph);
 
-    // 7. Return graph data and cycle information.
+    // 8. Return graph data and cycle information.
     responseSent = true;
 
     return res.status(200).json({
@@ -110,7 +118,15 @@ router.post("/analyze", analysisRateLimit, async (req, res) => {
       edges: viewModel.edges,
       cycles,
       analysisId,
-      stats,
+      stats: {
+        ...stats,
+        repositoryUrl,
+        analyzedAt,
+        commitSha,
+        maxSourceFiles: runtimeConfig.maxSourceFiles,
+        maxSourceSizeBytes: runtimeConfig.maxSourceSizeBytes,
+        analysisTimeoutMs: runtimeConfig.analysisTimeoutMs,
+      },
     });
   } catch (error) {
     console.error("Repository analysis failed:", error);

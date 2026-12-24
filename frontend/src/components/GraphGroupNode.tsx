@@ -10,7 +10,7 @@ interface GraphGroupNodeData extends Record<string, unknown> {
 type GraphGroupNodeType = Node<GraphGroupNodeData, "group">;
 
 export default function GraphGroupNode({ data }: NodeProps<GraphGroupNodeType>) {
-  const label = String(data?.label ?? "Directory");
+  const label = String(data?.label ?? "Folder");
   const count = typeof data?.count === "number" ? data.count : 0;
 
   return (
@@ -21,7 +21,7 @@ export default function GraphGroupNode({ data }: NodeProps<GraphGroupNodeType>) 
           <div className="truncate text-[13px] font-medium text-zinc-100" title={label}>
             {label}
           </div>
-          <div className="mt-1 text-[10px] uppercase tracking-[0.14em] text-zinc-600">Directory group</div>
+          <div className="mt-1 text-[10px] uppercase tracking-[0.14em] text-zinc-600">Folder group</div>
         </div>
         <span className="shrink-0 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-[10px] tabular-nums text-zinc-300">
           {count} files

@@ -105,9 +105,25 @@ export async function createELKGraph(viewModel: GraphViewModel): Promise<{
   // hierarchical layout.
   // ------------------------------------------------
 
-  const connectedComponents = components.filter((component) => component.length > 1);
+  // A single-node component that owns a self-loop is still connected: it
+  // participates in the dependency graph and must stay visible as a file.
+  const nodesWithEdges = new Set<string>();
 
-  const isolatedComponents = components.filter((component) => component.length === 1);
+  for (const edge of viewModel.edges) {
+    nodesWithEdges.add(edge.source);
+    nodesWithEdges.add(edge.target);
+  }
+
+  const connectedComponents = components.filter(
+    (component) =>
+      component.length > 1 ||
+      (component.length === 1 && nodesWithEdges.has(component[0])),
+  );
+
+  const isolatedComponents = components.filter(
+    (component) =>
+      component.length === 1 && !nodesWithEdges.has(component[0]),
+  );
 
   // ------------------------------------------------
   // 3. Layout connected components independently

@@ -22,6 +22,19 @@ export function parseGitHubUrl(url: string): GitHubRepository {
     );
   }
 
+  if (
+    parsedUrl.username ||
+    parsedUrl.password ||
+    parsedUrl.search ||
+    parsedUrl.hash
+  ) {
+    throw new ApplicationError(
+      "INVALID_REPOSITORY_URL",
+      400,
+      "Repository URL must not include credentials, query parameters, or a fragment",
+    );
+  }
+
   const parts = parsedUrl.pathname.split("/").filter(Boolean);
 
   if (parts.length !== 2) {

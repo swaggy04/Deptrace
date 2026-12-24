@@ -15,16 +15,19 @@ export function createModuleResolver(repositoryPath: string) {
   const matchPath = tsconfigResult.resultType === "success" ? createMatchPath(tsconfigResult.absoluteBaseUrl, tsconfigResult.paths) : null;
 
   return async function resolveModule(importerFile: string, importSpecifier: string): Promise<string | null> {
-    const cacheKey = `${importerFile}\0${importSpecifier}`;
+    const absoluteImporterPath = path.join(repositoryPath, importerFile);
+
+    const importerDirectory = path.dirname(absoluteImporterPath);
+
+    // Resolution depends only on the importer directory and the specifier,
+    // not on the importing file name. Directory-scoped keys let files in the
+    // same folder share cached resolutions for common imports.
+    const cacheKey = `${importerDirectory}\0${importSpecifier}`;
     const cachedResult = resolutionCache.get(cacheKey);
 
     if (cachedResult !== undefined) {
       return cachedResult;
     }
-
-    const absoluteImporterPath = path.join(repositoryPath, importerFile);
-
-    const importerDirectory = path.dirname(absoluteImporterPath);
 
     const requests = [importSpecifier];
 

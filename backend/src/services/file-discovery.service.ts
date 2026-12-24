@@ -20,6 +20,9 @@ export async function discoverSourceFiles(
     ignore: IGNORED_DIRECTORIES,
     onlyFiles: true,
     dot: true,
+    // Untrusted repositories may contain symlinks/junctions pointing outside
+    // the clone directory; never follow them during discovery.
+    followSymbolicLinks: false,
   });
 
   if (files.length > runtimeConfig.maxSourceFiles) {

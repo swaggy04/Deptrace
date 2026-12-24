@@ -6,7 +6,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
-    "test": "tsx --test src/tests/analysis-pipeline.test.ts src/tests/module-resolver.test.ts",
+    "test": "tsx --test src/tests/analysis-pipeline.test.ts src/tests/module-resolver.test.ts src/tests/security-urls.test.ts src/tests/ast-parser.test.ts src/tests/module-resolver-advanced.test.ts src/tests/graph-analysis.test.ts src/tests/limits-storage.test.ts src/tests/api-routes.test.ts",
+    "test:coverage": "tsx --test --experimental-test-coverage --test-coverage-include=\"src/**/*.ts\" --test-coverage-exclude=\"**/tests/**\" src/tests/analysis-pipeline.test.ts src/tests/module-resolver.test.ts src/tests/security-urls.test.ts src/tests/ast-parser.test.ts src/tests/module-resolver-advanced.test.ts src/tests/graph-analysis.test.ts src/tests/limits-storage.test.ts src/tests/api-routes.test.ts",
     "dev": "tsx watch src/server.ts"
   },
   "keywords": [],

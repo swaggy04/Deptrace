@@ -1,6 +1,6 @@
 import { readFile } from "fs/promises";
 import path from "path";
-import { parse } from "@babel/parser";
+import { parse, type ParserPlugin } from "@babel/parser";
 
 export async function extractImports(repositoryPath: string, relativeFilePath: string): Promise<string[]> {
   const absoluteFilePath = path.join(repositoryPath, relativeFilePath);
@@ -11,12 +11,14 @@ export async function extractImports(repositoryPath: string, relativeFilePath: s
 
   const isTypeScript = extension === ".ts" || extension === ".tsx";
 
+  const isDeclarationFile = /\.d\.[cm]?ts$/i.test(relativeFilePath);
+
   const isJSX = extension === ".jsx" || extension === ".tsx" || extension === ".js";
 
-  const plugins: ("typescript" | "jsx" | "flow" | "flowComments")[] = [];
+  const plugins: ParserPlugin[] = [];
 
   if (isTypeScript) {
-    plugins.push("typescript");
+    plugins.push(isDeclarationFile ? ["typescript", { dts: true }] : "typescript");
   }
 
   if (isJSX) {

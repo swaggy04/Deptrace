@@ -238,6 +238,12 @@ function layoutFocusedGraph(nodes: Node[], edges: Edge[]) {
   return { nodes: positionedNodes, edgeRoutes };
 }
 
+function getFileType(filePath: string) {
+  const ext = (filePath.split(".").pop() ?? "").toLowerCase();
+  if (!ext || ext === filePath.toLowerCase()) return "other";
+  return ext;
+}
+
 function getFileName(filePath: string) {
   return filePath.replace(/\\/g, "/").split("/").pop() ?? filePath;
 }
@@ -274,6 +280,13 @@ export default function GraphCanvas({
   const [focusedGroupId, setFocusedGroupId] = useState<string | null>(null);
   const [showUnresolvedPanel, setShowUnresolvedPanel] = useState(false);
   const [showStatsPanel, setShowStatsPanel] = useState(false);
+  const [graphFilters, setGraphFilters] = useState<{
+    analysisId: string | null;
+    folder: string;
+    type: string;
+    loopsOnly: boolean;
+  }>({ analysisId: null, folder: "all", type: "all", loopsOnly: false });
+  const [showInsightsPanel, setShowInsightsPanel] = useState(true);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const initialUrlStateApplied = useRef(false);
   const displayedNodeIdsRef = useRef<string[]>([]);
@@ -285,6 +298,37 @@ export default function GraphCanvas({
   const graphViewMode =
     graphViewModeOverride ??
     (nodes.length > DIRECTORY_OVERVIEW_THRESHOLD ? "directories" : "files");
+  const activeFilters = useMemo(
+    () =>
+      graphFilters.analysisId === analysisId
+        ? graphFilters
+        : { analysisId, folder: "all", type: "all", loopsOnly: false },
+    [analysisId, graphFilters],
+  );
+
+  const folderFilter = activeFilters.folder;
+  const typeFilter = activeFilters.type;
+  const showOnlyLoops = activeFilters.loopsOnly;
+
+  const updateGraphFilters = useCallback(
+    (patch: { folder?: string; type?: string; loopsOnly?: boolean }) => {
+      setGraphFilters((current) => {
+        const base =
+          current.analysisId === analysisId
+            ? current
+            : { analysisId, folder: "all", type: "all", loopsOnly: false };
+
+        return {
+          analysisId,
+          folder: patch.folder ?? base.folder,
+          type: patch.type ?? base.type,
+          loopsOnly: patch.loopsOnly ?? base.loopsOnly,
+        };
+      });
+    },
+    [analysisId],
+  );
+
 
   useEffect(() => {
     if (!analysisId || cycles.length > 0) {
@@ -329,6 +373,66 @@ export default function GraphCanvas({
   // showing all files so the repository is still inspectable.
   const hasNoConnectedNodes = nodes.length > 0 && connectedCount === 0;
   const effectiveShowIsolated = showIsolated || hasNoConnectedNodes;
+
+  const nodeMetrics = useMemo(() => {
+    const metrics = new Map<string, { incoming: number; outgoing: number; inCycle: boolean }>();
+    const cycleIds = new Set(cycles.flat());
+
+    for (const node of nodes) {
+      metrics.set(node.id, { incoming: 0, outgoing: 0, inCycle: cycleIds.has(node.id) });
+    }
+
+    for (const edge of edges) {
+      const source = metrics.get(edge.source);
+      const target = metrics.get(edge.target);
+      if (source) source.outgoing += 1;
+      if (target) target.incoming += 1;
+    }
+
+    return metrics;
+  }, [cycles, edges, nodes]);
+
+  const folderOptions = useMemo(() => {
+    const values = new Set<string>();
+    for (const node of nodes) values.add(getDirectoryGroup(node.id));
+    return ["all", ...Array.from(values).sort((a, b) => a.localeCompare(b))];
+  }, [nodes]);
+
+  const typeOptions = useMemo(() => {
+    const values = new Set<string>();
+    for (const node of nodes) {
+      const label = String((node.data as FileNodeData | undefined)?.label ?? node.id);
+      values.add(getFileType(label));
+    }
+    return ["all", ...Array.from(values).sort((a, b) => a.localeCompare(b))];
+  }, [nodes]);
+
+  const topUsedFiles = useMemo(() => {
+    return [...nodes]
+      .map((node) => ({ id: node.id, score: nodeMetrics.get(node.id)?.incoming ?? 0 }))
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
+      .slice(0, 5);
+  }, [nodeMetrics, nodes]);
+
+  const topConnectorFiles = useMemo(() => {
+    return [...nodes]
+      .map((node) => {
+        const metric = nodeMetrics.get(node.id);
+        return { id: node.id, score: (metric?.incoming ?? 0) + (metric?.outgoing ?? 0) };
+      })
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
+      .slice(0, 5);
+  }, [nodeMetrics, nodes]);
+
+  const loopFiles = useMemo(() => {
+    return [...nodes]
+      .filter((node) => nodeMetrics.get(node.id)?.inCycle)
+      .map((node) => node.id)
+      .sort((a, b) => a.localeCompare(b))
+      .slice(0, 8);
+  }, [nodeMetrics, nodes]);
 
   const directoryGroups = useMemo(() => {
     const groups = new Map<string, string[]>();
@@ -422,19 +526,38 @@ export default function GraphCanvas({
       return positionedDirectoryNodes;
     }
 
-    if (effectiveShowIsolated) {
-      return nodes;
+    let result = effectiveShowIsolated
+      ? nodes
+      : nodes.filter((node) => {
+          const data = node.data as FileNodeData | undefined;
+          return data?.isolated !== true;
+        });
+
+    if (folderFilter !== "all") {
+      result = result.filter((node) => getDirectoryGroup(node.id) === folderFilter);
     }
 
-    return nodes.filter((node) => {
-      const data = node.data as FileNodeData | undefined;
-      return data?.isolated !== true;
-    });
+    if (typeFilter !== "all") {
+      result = result.filter((node) => {
+        const label = String((node.data as FileNodeData | undefined)?.label ?? node.id);
+        return getFileType(label) === typeFilter;
+      });
+    }
+
+    if (showOnlyLoops) {
+      result = result.filter((node) => nodeMetrics.get(node.id)?.inCycle);
+    }
+
+    return result;
   }, [
     effectiveShowIsolated,
+    folderFilter,
     graphViewMode,
+    nodeMetrics,
     nodes,
     positionedDirectoryNodes,
+    showOnlyLoops,
+    typeFilter,
   ]);
 
   const visibleNodeIds = useMemo(
@@ -848,6 +971,26 @@ export default function GraphCanvas({
       setFocusedGroupId(null);
       setFocusSelection(true);
 
+      if (
+        activeFilters.folder !== "all" ||
+        activeFilters.type !== "all" ||
+        activeFilters.loopsOnly
+      ) {
+        const matchesFolder =
+          activeFilters.folder === "all" ||
+          getDirectoryGroup(filePath) === activeFilters.folder;
+        const matchesType =
+          activeFilters.type === "all" ||
+          getFileType(getFileName(filePath)) === activeFilters.type;
+        const matchesLoop =
+          !activeFilters.loopsOnly ||
+          nodeMetrics.get(filePath)?.inCycle === true;
+
+        if (!matchesFolder || !matchesType || !matchesLoop) {
+          updateGraphFilters({ folder: "all", type: "all", loopsOnly: false });
+        }
+      }
+
       const targetNode = getNode(filePath);
 
       if (targetNode) {
@@ -911,7 +1054,14 @@ export default function GraphCanvas({
         }
       }
     },
-    [analysisId, getNode, setCenter],
+    [
+      activeFilters,
+      analysisId,
+      getNode,
+      nodeMetrics,
+      setCenter,
+      updateGraphFilters,
+    ],
   );
 
   const selectCycle = useCallback(
@@ -1476,7 +1626,14 @@ export default function GraphCanvas({
         {/* Stats */}
         {nodes.length > 0 && (
           <Panel position="top-left" style={{ marginTop: "76px" }}>
-            <div className="w-[304px] max-w-[calc(100vw-32px)] space-y-2">
+            <div
+              data-testid="graph-sidebar"
+              className="
+                nowheel nodrag grapix-inspector-scroll
+                max-h-[calc(100vh-116px)] w-[304px] max-w-[calc(100vw-32px)]
+                space-y-2 overflow-y-auto overflow-x-hidden rounded-lg pr-2
+              "
+            >
               <div className="px-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
                 Project summary
               </div>
@@ -1606,6 +1763,68 @@ export default function GraphCanvas({
                   >
                     {focusSelection ? "Showing only selected file" : "Focus on selected file"}
                   </button>
+                )}
+              </div>
+
+              {graphViewMode === "files" && (
+                <div className="rounded-xl border border-zinc-800/80 bg-[#111114]/90 p-2 shadow-lg backdrop-blur-xl">
+                  <div className="mb-1.5 flex items-center justify-between px-1">
+                    <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">Find files</div>
+                  {(folderFilter !== "all" || typeFilter !== "all" || showOnlyLoops) && (
+                    <button type="button" onClick={() => updateGraphFilters({ folder: "all", type: "all", loopsOnly: false })} className="text-[9px] text-zinc-400 hover:text-zinc-200">Clear</button>
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  <select value={folderFilter} onChange={(e) => updateGraphFilters({ folder: e.target.value })} aria-label="Filter by folder" className="h-8 w-full rounded-lg border border-zinc-800 bg-[#0c0c0f] px-2 text-[10px] text-zinc-300 outline-none">
+                    <option value="all">All folders</option>
+                    {folderOptions.filter((v) => v !== "all").map((folder) => <option key={folder} value={folder}>{folder}</option>)}
+                  </select>
+                  <select value={typeFilter} onChange={(e) => updateGraphFilters({ type: e.target.value })} aria-label="Filter by file type" className="h-8 w-full rounded-lg border border-zinc-800 bg-[#0c0c0f] px-2 text-[10px] text-zinc-300 outline-none">
+                    <option value="all">All file types</option>
+                    {typeOptions.filter((v) => v !== "all").map((type) => <option key={type} value={type}>.{type}</option>)}
+                  </select>
+                  <button type="button" onClick={() => updateGraphFilters({ loopsOnly: !showOnlyLoops })} className={`w-full rounded-lg border px-2 py-1.5 text-[10px] transition ${showOnlyLoops ? "border-zinc-500 bg-zinc-200/10 text-zinc-100" : "border-zinc-800 bg-[#0c0c0f] text-zinc-400 hover:text-zinc-200"}`}>
+                    {showOnlyLoops ? "Showing loop files only" : "Show only loop files"}
+                  </button>
+                </div>
+                  <div className="mt-2 px-1 text-[10px] text-zinc-600">Showing {visibleNodes.length} of {nodes.length} files.</div>
+                </div>
+              )}
+
+              <div className="rounded-xl border border-zinc-800/80 bg-[#111114]/90 p-2 shadow-lg backdrop-blur-xl">
+                <div className="mb-1.5 flex items-center justify-between px-1">
+                  <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">Key files</div>
+                  <button type="button" onClick={() => setShowInsightsPanel((v) => !v)} className="text-[9px] text-zinc-400 hover:text-zinc-200">{showInsightsPanel ? "Hide" : "Show"}</button>
+                </div>
+                {showInsightsPanel && (
+                  <div className="space-y-2 text-[10px]">
+                    <div>
+                      <div className="mb-1 px-1 text-zinc-500">Most used by other files</div>
+                      {topUsedFiles.length === 0 ? <div className="px-1 text-zinc-700">No linked files yet.</div> : topUsedFiles.map((item) => (
+                        <button key={item.id} type="button" onClick={() => { setGraphViewModeOverride("files"); void selectFile(item.id); }} className="flex w-full items-center justify-between rounded-md px-1 py-1 text-left text-zinc-300 hover:bg-zinc-900/70">
+                          <span className="truncate pr-2">{getFileName(item.id)}</span>
+                          <span className="shrink-0 text-zinc-500">{item.score}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="border-t border-zinc-800/70 pt-2">
+                      <div className="mb-1 px-1 text-zinc-500">Big connectors (many links)</div>
+                      {topConnectorFiles.length === 0 ? <div className="px-1 text-zinc-700">No linked files yet.</div> : topConnectorFiles.slice(0,4).map((item) => (
+                        <button key={item.id} type="button" onClick={() => { setGraphViewModeOverride("files"); void selectFile(item.id); }} className="flex w-full items-center justify-between rounded-md px-1 py-1 text-left text-zinc-300 hover:bg-zinc-900/70">
+                          <span className="truncate pr-2">{getFileName(item.id)}</span>
+                          <span className="shrink-0 text-zinc-500">{item.score}</span>
+                        </button>
+                      ))}
+                    </div>
+                    {loopFiles.length > 0 && (
+                      <div className="border-t border-zinc-800/70 pt-2">
+                        <div className="mb-1 px-1 text-zinc-500">Inside loops (needs care)</div>
+                        {loopFiles.slice(0,4).map((id) => (
+                          <button key={id} type="button" onClick={() => { setGraphViewModeOverride("files"); void selectFile(id); }} className="block w-full truncate rounded-md px-1 py-1 text-left text-zinc-300 hover:bg-zinc-900/70">{getFileName(id)}</button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
 

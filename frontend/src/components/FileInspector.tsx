@@ -223,6 +223,20 @@ export default function FileInspector({
             <InspectorMetric label="Used by" value={fileAnalysis.dependents.direct.length} hint={`${fileAnalysis.dependents.transitive.length} indirect`} />
             <InspectorMetric label="Can affect" value={fileAnalysis.impact.affectedFiles.length} hint="files" accent />
           </div>
+          <div className="border-b border-zinc-800/80 px-4 py-3">
+            <div className="rounded-xl border border-zinc-800/80 bg-zinc-950/40 px-3 py-2.5">
+              <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-zinc-600">Why this matters</div>
+              <div className="mt-1 text-[11px] leading-5 text-zinc-400">
+                {fileAnalysis.impact.affectedFiles.length >= 10
+                  ? "This file is important. Changing it could affect many other files."
+                  : fileAnalysis.dependents.direct.length >= 3
+                    ? "Several files depend on this one, so changes here can ripple outward."
+                    : fileAnalysis.dependencies.direct.length === 0 && fileAnalysis.dependents.direct.length === 0
+                      ? "This file looks separate right now. Changes are less likely to affect others."
+                      : "This file has a small/local connection footprint."}
+              </div>
+            </div>
+          </div>
 
           <div className="border-b border-zinc-800/80 px-4 py-3">
             <div className="flex gap-2">

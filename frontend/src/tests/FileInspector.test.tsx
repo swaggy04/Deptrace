@@ -83,4 +83,29 @@ describe("FileInspector", () => {
       screen.getByText("Reading how this file connects..."),
     ).toBeInTheDocument();
   });
+
+  it("explains why a high-impact file matters in plain language", () => {
+    const highImpactAnalysis: FileAnalysisResponse = {
+      ...fileAnalysis,
+      impact: {
+        affectedFiles: Array.from({ length: 12 }, (_, index) => `src/file-${index}.ts`),
+      },
+    };
+
+    render(
+      <FileInspector
+        selectedNode={selectedNode}
+        fileAnalysis={highImpactAnalysis}
+        loading={false}
+        error={null}
+        onClose={vi.fn()}
+        onFileClick={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Why this matters")).toBeInTheDocument();
+    expect(
+      screen.getByText("This file is important. Changing it could affect many other files."),
+    ).toBeInTheDocument();
+  });
 });

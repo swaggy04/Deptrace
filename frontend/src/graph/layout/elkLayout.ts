@@ -89,8 +89,63 @@ interface LayoutBlock {
 }
 
 // ==================================================
-// MAIN
+// LAYOUT CACHE
 // ==================================================
+
+// Layout only depends on file paths, labels, and links.
+// Caching the result makes repeat analyses of the same
+// repository instant without re-running ELK.
+const LAYOUT_CACHE_LIMIT = 4;
+
+interface LayoutResult {
+  nodes: Node[];
+  edges: Edge[];
+}
+
+const layoutCache = new Map<string, LayoutResult>();
+const pendingLayouts = new Map<string, Promise<LayoutResult>>();
+
+function buildLayoutCacheKey(viewModel: GraphViewModel): string {
+  const keyParts: string[] = [
+    `v1|n=${viewModel.nodes.length}|e=${viewModel.edges.length}`,
+  ];
+
+  for (const node of viewModel.nodes) {
+    keyParts.push(`N:${node.id}\u0000${node.label}`);
+  }
+
+  for (const edge of viewModel.edges) {
+    keyParts.push(`E:${edge.id}\u0000${edge.source}\u0000${edge.target}`);
+  }
+
+  return keyParts.join("\n");
+}
+
+function cloneLayoutResult(result: LayoutResult): LayoutResult {
+  return {
+    nodes: result.nodes.map((node) => ({
+      ...node,
+      position: { ...node.position },
+      data: { ...node.data },
+    })),
+    edges: result.edges.map((edge) => ({
+      ...edge,
+      data: edge.data ? { ...edge.data } : undefined,
+      style: edge.style ? { ...edge.style } : undefined,
+    })),
+  };
+}
+
+function rememberLayout(key: string, result: LayoutResult): void {
+  layoutCache.delete(key);
+  layoutCache.set(key, result);
+
+  while (layoutCache.size > LAYOUT_CACHE_LIMIT) {
+    const oldestKey = layoutCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    layoutCache.delete(oldestKey);
+  }
+}
 
 export async function createELKGraph(viewModel: GraphViewModel): Promise<{
   nodes: Node[];
@@ -103,6 +158,41 @@ export async function createELKGraph(viewModel: GraphViewModel): Promise<{
     };
   }
 
+  const cacheKey = buildLayoutCacheKey(viewModel);
+  const cached = layoutCache.get(cacheKey);
+
+  if (cached) {
+    rememberLayout(cacheKey, cached);
+    return cloneLayoutResult(cached);
+  }
+
+  const pending = pendingLayouts.get(cacheKey);
+  if (pending) {
+    return cloneLayoutResult(await pending);
+  }
+
+  const work = computeELKGraph(viewModel)
+    .then((result) => {
+      rememberLayout(cacheKey, result);
+      return result;
+    })
+    .finally(() => {
+      pendingLayouts.delete(cacheKey);
+    });
+
+  pendingLayouts.set(cacheKey, work);
+
+  return cloneLayoutResult(await work);
+}
+
+// ==================================================
+// MAIN
+// ==================================================
+
+async function computeELKGraph(viewModel: GraphViewModel): Promise<{
+  nodes: Node[];
+  edges: Edge[];
+}> {
   // ------------------------------------------------
   // 1. Find weakly connected components
   // ------------------------------------------------

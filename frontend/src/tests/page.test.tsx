@@ -21,6 +21,7 @@ vi.mock("../components/GraphCanvas", () => ({
     setRepositoryUrl: (value: string) => void;
     onAnalyze: () => Promise<void>;
     analyzing: boolean;
+    arrangingMap?: boolean;
     nodes: Array<{ id: string }>;
     edges: unknown[];
     analysisId: string | null;
@@ -36,9 +37,17 @@ vi.mock("../components/GraphCanvas", () => ({
       <button type="button" onClick={() => void props.onAnalyze()}>
         Analyze
       </button>
+      <div data-testid="status">
+        {props.arrangingMap
+          ? "Arranging your code map..."
+          : props.analyzing
+            ? "Building your code map..."
+            : "Ready"}
+      </div>
       <div data-testid="state">
         {JSON.stringify({
           analyzing: props.analyzing,
+          arrangingMap: Boolean(props.arrangingMap),
           nodeCount: props.nodes.length,
           edgeCount: props.edges.length,
           analysisId: props.analysisId,
@@ -125,6 +134,38 @@ describe("Deptrace page submission flow", () => {
     expect(screen.getByTestId("state").textContent).toContain('"nodeCount":2');
     expect(screen.getByTestId("state").textContent).toContain('"cycleCount":1');
     expect(screen.getByTestId("state").textContent).toContain('"totalFiles":2');
+  });
+
+  it("shows a plain-language arranging status while computing graph layout", async () => {
+    let resolveLayout!: (value: { nodes: Array<{ id: string }>; edges: unknown[] }) => void;
+    const pendingLayout = new Promise<{ nodes: Array<{ id: string }>; edges: unknown[] }>((resolve) => {
+      resolveLayout = resolve;
+    });
+
+    analyzeRepositoryMock.mockResolvedValue(analysisResponse);
+    createReactFlowGraphMock.mockReturnValue(pendingLayout);
+
+    render(<Home />);
+
+    fireEvent.change(screen.getByLabelText("Repository URL"), {
+      target: { value: "https://github.com/chalk/chalk" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
+
+    await waitFor(() => {
+      expect(createReactFlowGraphMock).toHaveBeenCalledWith(analysisResponse);
+    });
+
+    expect(screen.getByTestId("status").textContent).toContain("Arranging your code map...");
+
+    resolveLayout({
+      nodes: [{ id: "src/a.ts" }, { id: "src/b.ts" }],
+      edges: [{ id: "e1" }],
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("status").textContent).toContain("Ready");
+    });
   });
 
   it("displays analysis errors and clears loading state", async () => {
